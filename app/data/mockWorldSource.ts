@@ -4,6 +4,7 @@
 
 import { contributionOf } from '#shared/domain/contribution'
 import { IMPULSE_KEYS, type ImpulseKey } from '#shared/domain/impulse'
+import { TOWN_IMPULSE_KEYS, type TownImpulseKey } from '#shared/domain/page'
 import { recordOf } from '#shared/domain/record'
 import { createRegionRecord, type RegionBucket } from '#shared/domain/region'
 import { KANNAMI_IMPULSE_KEYS, type KannamiImpulseKey } from '#shared/domain/target'
@@ -73,4 +74,15 @@ export function createMockWorldSource(): WorldSource<ImpulseKey> {
 
 export function createMockKannamiSource(): WorldSource<KannamiImpulseKey> {
   return createMockSource(KANNAMI_IMPULSE_KEYS, key => clone(MOCK_KANNAMI[key]))
+}
+
+/** 街ページのモックの集計。作ったばかりのページは 0 から始まる（UI モックと同じ）。ページ ID ごとに分け、開き直しても残す */
+const townSources = new Map<string, WorldSource<TownImpulseKey>>()
+
+export function createMockTownSource(pageId: string): WorldSource<TownImpulseKey> {
+  const hit = townSources.get(pageId)
+  if (hit) return hit
+  const source = createMockSource(TOWN_IMPULSE_KEYS, () => ({ votes: 0, momentum: 0 }))
+  townSources.set(pageId, source)
+  return source
 }

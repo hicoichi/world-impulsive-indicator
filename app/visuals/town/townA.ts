@@ -1,222 +1,17 @@
-// 函南町版の舞台：正方形の台座の上の地形と名所、森、富士山・海・伊豆の山並みの遠景。
-// 形・値・配置は UI モック（docs/函南町_スマホ-html/KnScene.dc.html）のもの。
-//
-// 衝動によらない形なので、最初に1回だけ作り、全画面で使い回す（モックは画面ごとに作っていた）。
-// 座標：x は西→東、z は南→北、y は高さ。台座は x・z が −1〜1
+// 街タイプA「山と森と田園」：正方形の台座の上に続く1つの山並みと、名所・森・富士山・海・山並みの遠景。
+// 函南町版のジオラマ（2026-11-15）を汎用のテンプレートとして使う（MVP USM US-03、デザイン定義書 §5）。
+// 画面では「函南町」と表示しない。地図や実在の街の再現として扱わない。
+// 形・値・配置は UI モック（docs/MVP_SP版_画面遷移あり/KnScene.dc.html の buildA）のもの
 
-import { clamp, seeded, TAU, type RGB, type Vec3 } from '../math'
-
-/** ホログラムの面：半透明の塗り＋光る輪郭 */
-export interface Face {
-  p: Vec3[]
-  /** 外向きの法線（裏向きの面は描かない） */
-  n: Vec3
-  ctr: Vec3
-  rgb: RGB
-  a: number
-  edge: RGB
-  ea: number
-  glow: number
-  /** 地形・台座の面（衝動の色に強く染める） */
-  tier: number
-}
-
-export interface Line {
-  a: Vec3
-  b: Vec3
-  col: RGB
-  a0: number
-  /** 向き。カメラから裏になる線は描かない */
-  n: Vec3 | null
-  w: number
-  glow: number
-}
-
-interface FaceOptions {
-  a?: number
-  edge?: RGB
-  ea?: number
-  glow?: number
-  tier?: number
-  bottom?: boolean
-}
-
-interface LineOptions {
-  a?: number
-  n?: Vec3
-  w?: number
-  glow?: number
-}
-
-interface BoxColors {
-  top?: RGB
-  front?: RGB
-  back?: RGB
-  right?: RGB
-  left?: RGB
-}
-
-/** 位置・回転・大きさを持つ座標の変換 */
-export type Transform = (x: number, y: number, z: number) => Vec3
-
-const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-const crs = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-export const dot3 = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-export const nrm = (a: Vec3): Vec3 => {
-  const l = Math.hypot(a[0], a[1], a[2]) || 1
-  return [a[0] / l, a[1] / l, a[2] / l]
-}
-export const cross3 = crs
-export const sub3 = sub
-
-function avg(pts: readonly Vec3[]): Vec3 {
-  let x = 0
-  let y = 0
-  let z = 0
-  for (const p of pts) {
-    x += p[0]
-    y += p[1]
-    z += p[2]
-  }
-  return [x / pts.length, y / pts.length, z / pts.length]
-}
-
-/** 光の向き（面の明るさ） */
-const LIGHT = nrm([-0.45, 0.85, -0.35])
-
-export function transform(ox: number, oy: number, oz: number, rot = 0, scale = 1): Transform {
-  const c = Math.cos(rot)
-  const s = Math.sin(rot)
-  return (x, y, z) => [ox + (x * c - z * s) * scale, oy + y * scale, oz + (x * s + z * c) * scale]
-}
-
-/** 面と線を積む道具。静的な舞台と、毎フレーム作り直す動くもの（牛・ケーブルカー）の両方で使う */
-export function createBuilder(faces: Face[], lines: Line[]) {
-  function face(input: Vec3[], col: RGB, center: Vec3, o: FaceOptions = {}): void {
-    const first = input[0]
-    const second = input[1]
-    const third = input[2]
-    if (!first || !second || !third) return
-    let pts = input
-    let n = nrm(crs(sub(second, first), sub(third, first)))
-    const c = avg(pts)
-    if (dot3(n, sub(c, center)) < 0) {
-      pts = [...pts].reverse()
-      n = [-n[0], -n[1], -n[2]]
-    }
-    const sh = 0.55 + 0.45 * Math.max(0, dot3(n, LIGHT))
-    faces.push({
-      p: pts,
-      n,
-      ctr: c,
-      rgb: [col[0] * sh, col[1] * sh, col[2] * sh],
-      a: o.a ?? 0.5,
-      edge: o.edge ?? [Math.min(255, col[0] * 0.6 + 120), Math.min(255, col[1] * 0.6 + 130), Math.min(255, col[2] * 0.6 + 150)],
-      ea: o.ea ?? 0.75,
-      glow: o.glow ?? 0,
-      tier: o.tier ?? 0,
-    })
-  }
-
-  function line(a: Vec3, b: Vec3, col: RGB, o: LineOptions = {}): void {
-    lines.push({ a, b, col, a0: o.a ?? 0.8, n: o.n ?? null, w: o.w ?? 1, glow: o.glow ?? 0 })
-  }
-
-  function box(f: Transform, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, col: RGB, o: FaceOptions = {}, cols: BoxColors = {}): void {
-    const v: Vec3[] = [f(x0, y0, z0), f(x1, y0, z0), f(x1, y0, z1), f(x0, y0, z1), f(x0, y1, z0), f(x1, y1, z0), f(x1, y1, z1), f(x0, y1, z1)]
-    const [v0, v1, v2, v3, v4, v5, v6, v7] = v as [Vec3, Vec3, Vec3, Vec3, Vec3, Vec3, Vec3, Vec3]
-    const c = f((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)
-    face([v4, v5, v6, v7], cols.top ?? col, c, o)
-    face([v0, v1, v5, v4], cols.front ?? col, c, o)
-    face([v2, v3, v7, v6], cols.back ?? col, c, o)
-    face([v1, v2, v6, v5], cols.right ?? col, c, o)
-    face([v3, v0, v4, v7], cols.left ?? col, c, o)
-    if (o.bottom) face([v0, v1, v2, v3], col, c, o)
-  }
-
-  function gable(f: Transform, x0: number, z0: number, x1: number, z1: number, y0: number, hg: number, col: RGB, gcol: RGB, o: FaceOptions): void {
-    const zm = (z0 + z1) / 2
-    const cen = f((x0 + x1) / 2, y0 - 0.01, zm)
-    const a = f(x0, y0, z0)
-    const b = f(x1, y0, z0)
-    const c = f(x1, y0, z1)
-    const d = f(x0, y0, z1)
-    const r0 = f(x0, y0 + hg, zm)
-    const r1 = f(x1, y0 + hg, zm)
-    face([a, b, r1, r0], col, cen, o)
-    face([c, d, r0, r1], col, cen, o)
-    face([a, d, r0], gcol, cen, o)
-    face([b, c, r1], gcol, cen, o)
-  }
-
-  /** 腰折れ屋根。棟は x 方向、片側の幅の 55% で折れる */
-  function gambrel(f: Transform, x0: number, z0: number, x1: number, z1: number, y0: number, hg: number, col: RGB, gcol: RGB, o: FaceOptions): void {
-    const zm = (z0 + z1) / 2
-    const hw = (z1 - z0) / 2
-    const cen = f((x0 + x1) / 2, y0 - 0.02, zm)
-    const prof: [number, number][] = [[z0, y0], [zm - hw * 0.5, y0 + hg * 0.68], [zm, y0 + hg], [zm + hw * 0.5, y0 + hg * 0.68], [z1, y0]]
-    for (let k = 0; k < 4; k++) {
-      const p = prof[k]
-      const q = prof[k + 1]
-      if (!p || !q) continue
-      face([f(x0, p[1], p[0]), f(x1, p[1], p[0]), f(x1, q[1], q[0]), f(x0, q[1], q[0])], col, cen, o)
-    }
-    face(prof.map(p => f(x0, p[1], p[0])), gcol, f((x0 + x1) / 2, y0 + hg * 0.3, zm), o)
-    face(prof.map(p => f(x1, p[1], p[0])), gcol, f((x0 + x1) / 2, y0 + hg * 0.3, zm), o)
-  }
-
-  /** 円柱。top が false なら蓋をしない */
-  function cyl(f: Transform, x: number, y: number, z: number, r: number, h: number, seg: number, col: RGB, o: FaceOptions, top: RGB | false | null = null): void {
-    const cen = f(x, y + h / 2, z)
-    const tp: Vec3[] = []
-    for (let i = 0; i < seg; i++) {
-      const a0 = i / seg * TAU
-      const a1 = (i + 1) / seg * TAU
-      face([f(x + Math.cos(a0) * r, y, z + Math.sin(a0) * r), f(x + Math.cos(a1) * r, y, z + Math.sin(a1) * r), f(x + Math.cos(a1) * r, y + h, z + Math.sin(a1) * r), f(x + Math.cos(a0) * r, y + h, z + Math.sin(a0) * r)], col, cen, o)
-      tp.push(f(x + Math.cos(a0) * r, y + h, z + Math.sin(a0) * r))
-    }
-    if (top !== false) face(tp, top ?? col, cen, o)
-  }
-
-  function dome(f: Transform, x: number, y: number, z: number, r: number, seg: number, rings: number, col: RGB, o: FaceOptions): void {
-    const cen = f(x, y, z)
-    const P = (a: number, b: number) => f(x + Math.cos(a) * Math.cos(b) * r, y + Math.sin(b) * r, z + Math.sin(a) * Math.cos(b) * r)
-    for (let k = 0; k < rings; k++) {
-      const b0 = k / rings * Math.PI / 2
-      const b1 = (k + 1) / rings * Math.PI / 2
-      for (let i = 0; i < seg; i++) {
-        const a0 = i / seg * TAU
-        const a1 = (i + 1) / seg * TAU
-        if (k === rings - 1) face([P(a0, b0), P(a1, b0), P(a0, b1)], col, cen, o)
-        else face([P(a0, b0), P(a1, b0), P(a1, b1), P(a0, b1)], col, cen, o)
-      }
-    }
-  }
-
-  function circleLines(f: Transform, x: number, y: number, z: number, r: number, seg: number, col: RGB, o: LineOptions, axis: 'y' | 'z' = 'y'): void {
-    const pts: Vec3[] = []
-    for (let i = 0; i <= seg; i++) {
-      const a = i / seg * TAU
-      pts.push(axis === 'z' ? f(x + Math.cos(a) * r, y + Math.sin(a) * r, z) : f(x + Math.cos(a) * r, y, z + Math.sin(a) * r))
-    }
-    for (let i = 0; i < seg; i++) {
-      const a = pts[i]
-      const b = pts[i + 1]
-      if (a && b) line(a, b, col, o)
-    }
-  }
-
-  return { face, line, box, gable, gambrel, cyl, dome, circleLines }
-}
+import { clamp, rnd, seeded, TAU, type RGB, type Vec3 } from '../math'
+import {
+  BASE_Y, cloudParticles, countOf, createBuilder, emptyFar, farRidge, farSea, gs, GLASS, sstep, transform, WHITE,
+  type Builder, type FaceOptions, type FarScenery, type Tree,
+} from './geometry'
+import type { DrawKit, FarFrame, SceneDensity, TownLife, TownScene } from './scene'
 
 // ================= 地形：台座の上に続く1つの山並み =================
 // 南西だけが低地で、ほかは箱根の山々
-
-const sstep = (a: number, b: number, x: number): number => {
-  const t = clamp((x - a) / (b - a), 0, 1)
-  return t * t * (3 - 2 * t)
-}
-export const gs = (dx: number, dz: number, r: number): number => Math.exp(-(dx * dx + dz * dz) / (2 * r * r))
 
 /** 名所の位置（x, z） */
 const THP: [number, number] = [-0.58, -0.56]
@@ -255,8 +50,6 @@ export function heightAt(x: number, z: number): number {
   h = h * (1 - j) + H_JK * j
   return h
 }
-
-export const BASE_Y = -0.16
 
 /** 函南町役場・月光天文台・十国峠・酪農王国オラッチェの位置と大きさ */
 export const THC: Vec3 = [THP[0], H_TOWN, THP[1]]
@@ -303,39 +96,6 @@ export interface FujiParticle {
 }
 
 /** 遠景の海（駿河湾・相模湾）の粒子。b は方位（北から時計回り） */
-export interface SeaParticle {
-  b: number
-  t: number
-  ends: number
-  tw: number
-  sp: number
-  sz: number
-}
-
-/** 伊豆の山並みの粒子 */
-export interface RidgeParticle {
-  b: number
-  h: number
-  t: number
-  ends: number
-  L: number
-  tw: number
-  sz: number
-}
-
-export interface CloudParticle {
-  x: number
-  y: number
-  sp: number
-  a: number
-  sz: number
-}
-
-export interface Tree {
-  p: Vec3
-  kind: number
-  sz: number
-}
 
 export interface Azalea {
   p: Vec3
@@ -349,30 +109,7 @@ export interface ObservatoryDome {
   tube: boolean
 }
 
-export interface KannamiScene {
-  faces: Face[]
-  lines: Line[]
-  trees: Tree[]
-  azaleas: Azalea[]
-  fuji: FujiParticle[]
-  sea: SeaParticle[]
-  izu: RidgeParticle[]
-  fujiClouds: CloudParticle[]
-  underClouds: CloudParticle[]
-  domes: ObservatoryDome[]
-}
-
-/** 粒子の数。低性能の端末では減らす（USM §5「パフォーマンス」） */
-export interface SceneDensity {
-  /** 1 が UI モックの数。富士山・海・山並み・雲の粒子に掛ける */
-  particles: number
-}
-
-const D2R = Math.PI / 180
-
 const TILE: RGB = [112, 72, 64]
-const GLASS: RGB = [150, 206, 240]
-const WHITE: RGB = [232, 234, 238]
 
 function terrainColor(x: number, z: number, h: number): RGB {
   if (gs(x - TNP[0], z - TNP[1], 0.25) > 0.45) {
@@ -386,7 +123,7 @@ function terrainColor(x: number, z: number, h: number): RGB {
   return [34, 84, 60]
 }
 
-function buildTerrain(b: ReturnType<typeof createBuilder>): void {
+function buildTerrain(b: Builder): void {
   const { face, line } = b
   const G = 40
   const CS = 2 / G
@@ -468,7 +205,7 @@ function buildTerrain(b: ReturnType<typeof createBuilder>): void {
 }
 
 /** 函南町役場：正面はガラスの円筒と冠のリング、タイルの両翼、曲線の庇。背面は2つのガラスの張り出しとパーゴラ */
-function buildTownHall(b: ReturnType<typeof createBuilder>): void {
+function buildTownHall(b: Builder): void {
   const { face, line, box, cyl, circleLines } = b
   const f = transform(THC[0], THC[1], THC[2], 0, THS)
   const HH = 0.34
@@ -548,7 +285,7 @@ function buildTownHall(b: ReturnType<typeof createBuilder>): void {
 }
 
 /** 低地が町と分かるよう、控えめな家並み */
-function buildHouses(b: ReturnType<typeof createBuilder>): void {
+function buildHouses(b: Builder): void {
   const { box, gable } = b
   const r = seeded(21)
   let n = 0
@@ -571,7 +308,7 @@ function buildHouses(b: ReturnType<typeof createBuilder>): void {
 }
 
 /** 月光天文台 */
-function buildObservatory(b: ReturnType<typeof createBuilder>, domes: ObservatoryDome[]): void {
+function buildObservatory(b: Builder, domes: ObservatoryDome[]): void {
   const { face, line, box, cyl, dome, circleLines } = b
   const SILVER: RGB = [206, 212, 224]
   const OBW: RGB = [236, 236, 230]
@@ -642,7 +379,7 @@ function buildObservatory(b: ReturnType<typeof createBuilder>, domes: Observator
 }
 
 /** 十国峠：円盤の屋根の丸いガラスの展望台、テラス、すれ違う2両のケーブルカーの直線の線路 */
-function buildJukkoku(b: ReturnType<typeof createBuilder>, azaleas: Azalea[]): void {
+function buildJukkoku(b: Builder, azaleas: Azalea[]): void {
   const { face, line, box, cyl, circleLines } = b
   const f = transform(JKC[0], JKC[1], JKC[2], 0.5, 1)
   // 赤茶のテラス
@@ -699,7 +436,7 @@ function buildJukkoku(b: ReturnType<typeof createBuilder>, azaleas: Azalea[]): v
 }
 
 /** 酪農王国オラッチェ：えんじの腰折れ屋根の濃い灰色の牛舎、鐘楼、天窓の庇、長い作業小屋、温室、柵で囲った牧場 */
-function buildOratche(b: ReturnType<typeof createBuilder>): void {
+function buildOratche(b: Builder): void {
   const { face, line, box, gable, gambrel } = b
   const GREY: RGB = [82, 84, 92]
   const MAROON: RGB = [150, 52, 60]
@@ -810,8 +547,10 @@ function buildForest(trees: Tree[]): void {
 }
 
 /** 富士山（函南町から見た形）、海（駿河湾は西〜南西、相模湾は東）、伊豆の山並み（南）、雲の粒子 */
-function buildDistant(density: number, scene: Pick<KannamiScene, 'fuji' | 'sea' | 'izu' | 'fujiClouds' | 'underClouds'>): void {
-  const count = (n: number) => Math.round(n * density)
+
+/** 富士山の粒子と、海（駿河湾は西〜南西、相模湾は東）・伊豆の山並み（南） */
+function buildDistant(density: number, fuji: FujiParticle[], far: FarScenery): void {
+  const count = (n: number) => countOf(n, density)
   {
     const r = seeded(17)
     for (let k = 0; k < count(5200); k++) {
@@ -820,132 +559,215 @@ function buildDistant(density: number, scene: Pick<KannamiScene, 'fuji' | 'sea' 
       const w = fujiHalfWidth(v, side)
       const t = Math.pow(r(), 0.8)
       const u = side * t * w
-      scene.fuji.push({ u, v, snow: v < fujiSnow(u), edge: t > 0.93, lit: side < 0 ? 1 : 0.72, tw: r() * TAU, sz: 0.8 + r() * 0.9 })
+      fuji.push({ u, v, snow: v < fujiSnow(u), edge: t > 0.93, lit: side < 0 ? 1 : 0.72, tw: r() * TAU, sz: 0.8 + r() * 0.9 })
     }
     for (let k = 0; k < count(600); k++) {
       const v = r() * 0.85
       const side = r() < 0.5 ? -1 : 1
       const u = side * fujiHalfWidth(v, side)
-      scene.fuji.push({ u, v, snow: v < fujiSnow(u), edge: true, lit: side < 0 ? 1 : 0.75, tw: r() * TAU, sz: 1.1 + r() * 0.6 })
+      fuji.push({ u, v, snow: v < fujiSnow(u), edge: true, lit: side < 0 ? 1 : 0.75, tw: r() * TAU, sz: 1.1 + r() * 0.6 })
     }
   }
-  {
-    const r = seeded(41)
-    // 海：遠い地平線の細くきらめく帯（富士山と同じ距離）
-    for (const [b0, b1, n] of [[205, 280, 2600], [70, 125, 1900]] as const) {
-      for (let k = 0; k < count(n); k++) {
-        const bd = b0 + r() * (b1 - b0)
-        const t = Math.pow(r(), 1.6)
-        const ends = Math.pow(Math.min(1, (bd - b0) / 20, (b1 - bd) / 20), 1.5)
-        scene.sea.push({ b: bd * D2R, t, ends, tw: r() * TAU, sp: 0.8 + r() * 1.6, sz: 0.9 + r() * 1.1 })
+  const r = seeded(41)
+  farSea(far.sea, 205, 280, count(2600), r)
+  farSea(far.sea, 70, 125, count(1900), r)
+  // 伊豆の山並み：南の地平線の低く重なる稜線（天城山を最も高くする）
+  const ridgeH = (bd: number, L: number) => 0.45 + 0.16 * Math.sin(bd * 0.16 + L * 2) + 0.1 * Math.sin(bd * 0.4 + L) + 0.06 * Math.sin(bd * 1.0 + L * 3) + (L === 1 ? 0.45 * Math.exp(-Math.pow((bd - 186) / 8, 2)) : 0)
+  farRidge(far.ridge, 140, 225, [[0, count(1600)], [1, count(1900)], [2, count(1600)]], ridgeH, r, 14)
+}
+
+interface Cow {
+  x: number
+  z: number
+  a: number
+  t: number
+  go: boolean
+  sheep: boolean
+}
+
+/** 牧場の牛・羊、すれ違う2両のケーブルカー、名所の光（ガラスの円筒・ドームのスリット・展望台）、富士山 */
+function createLife(domes: readonly ObservatoryDome[], fuji: readonly FujiParticle[]): TownLife {
+  const cows: Cow[] = Array.from({ length: 8 }, (_, i) => ({
+    x: rnd(PASTURE.x0 + 0.03, PASTURE.x1 - 0.03),
+    z: rnd(PASTURE.z0 + 0.03, PASTURE.z1 - 0.03),
+    a: rnd(0, TAU),
+    t: rnd(0, 4),
+    go: false,
+    sheep: i >= 6,
+  }))
+  return {
+    build(b, dt, kit) {
+      for (const c of cows) {
+        if (kit.motion) {
+          c.t -= dt
+          if (c.t <= 0) {
+            c.t = rnd(2, 5)
+            c.a += rnd(-1.4, 1.4)
+            c.go = Math.random() < 0.5
+          }
+          if (c.go) {
+            const nx = c.x + Math.cos(c.a) * 0.012 * dt
+            const nz = c.z + Math.sin(c.a) * 0.012 * dt
+            if (nx > PASTURE.x0 + 0.02 && nx < PASTURE.x1 - 0.02 && nz > PASTURE.z0 + 0.02 && nz < PASTURE.z1 - 0.02) {
+              c.x = nx
+              c.z = nz
+            }
+            else c.a += Math.PI
+          }
+        }
+        const f = transform(c.x, heightAt(c.x, c.z), c.z, -c.a, c.sheep ? 0.8 : 1.25)
+        if (c.sheep) {
+          b.box(f, -0.016, 0.008, -0.009, 0.016, 0.026, 0.009, [240, 232, 214], { a: 0.85, ea: 0.9 })
+          b.box(f, 0.016, 0.014, -0.005, 0.026, 0.026, 0.005, [70, 62, 58], { a: 0.85, ea: 0.9 })
+        }
+        else {
+          b.box(f, -0.02, 0.01, -0.01, 0.02, 0.028, 0.01, [244, 242, 236], { a: 0.85, ea: 0.9 }, { top: [40, 40, 46] })
+          b.box(f, -0.008, 0.012, -0.0102, 0.006, 0.026, 0.0102, [40, 40, 46], { a: 0.85, ea: 0.6 })
+          b.box(f, 0.02, 0.016, -0.006, 0.032, 0.028, 0.006, [244, 242, 236], { a: 0.85, ea: 0.9 })
+          b.box(f, -0.016, 0, -0.008, -0.012, 0.01, 0.008, [60, 56, 54], { a: 0.8, ea: 0.5 })
+          b.box(f, 0.012, 0, -0.008, 0.016, 0.01, 0.008, [60, 56, 54], { a: 0.8, ea: 0.5 })
+        }
       }
-    }
-    // 伊豆の山並み：南の地平線の低く重なる稜線（少し強調し、天城山を最も高くする）
-    const ridgeH = (bd: number, L: number) => 0.45 + 0.16 * Math.sin(bd * 0.16 + L * 2) + 0.1 * Math.sin(bd * 0.4 + L) + 0.06 * Math.sin(bd * 1.0 + L * 3) + (L === 1 ? 0.45 * Math.exp(-Math.pow((bd - 186) / 8, 2)) : 0)
-    for (const [L, n] of [[0, 1600], [1, 1900], [2, 1600]] as const) {
-      for (let k = 0; k < count(n); k++) {
-        const bd = 140 + r() * 85
-        const t = Math.pow(r(), 0.45)
-        const ends = Math.min(1, (bd - 140) / 14, (225 - bd) / 14)
-        scene.izu.push({ b: bd * D2R, h: ridgeH(bd, L) * (0.75 + L * 0.2) * Math.min(1, ends * 1.5 + 0.2), t, ends, L, tw: r() * TAU, sz: 0.9 + r() * 1 })
+      const fu = 0.5 + 0.5 * Math.sin(kit.T * 0.3)
+      const ang = Math.atan2(FUN1[2] - FUN0[1], FUN1[0] - FUN0[0])
+      const dxn = -(FUN1[2] - FUN0[1])
+      const dzn = FUN1[0] - FUN0[0]
+      const ln = Math.hypot(dxn, dzn)
+      for (const [u, side] of [[fu, 1], [1 - fu, -1]] as const) {
+        const p = funicularAt(u)
+        const off = 0.013 * Math.max(0, 1 - Math.abs(u - 0.5) / 0.12) * side
+        const f = transform(p[0] + dxn / ln * off, p[1], p[2] + dzn / ln * off, -ang, 1)
+        b.box(f, -0.03, 0.004, -0.011, 0.03, 0.02, 0.011, [70, 150, 220], { a: 0.85, ea: 0.95, glow: 0.4 })
+        b.box(f, -0.03, 0.02, -0.011, 0.03, 0.036, 0.011, [236, 242, 250], { a: 0.7, ea: 0.95, glow: 0.6 }, { top: [70, 150, 220] })
       }
-    }
-  }
-  {
-    const r = seeded(29)
-    for (let k = 0; k < count(1800); k++) scene.fujiClouds.push({ x: r(), y: r(), sp: 0.004 + r() * 0.006, a: r(), sz: 1.2 + r() * 1.8 })
-    for (let k = 0; k < count(2200); k++) scene.underClouds.push({ x: r(), y: r(), sp: 0.006 + r() * 0.01, a: r(), sz: 1.2 + r() * 2 })
+    },
+    highlight(kit, intro) {
+      const { ctx, P } = kit
+      const cylTop = P([THC[0], THC[1] + 0.34 * 1.14 * THS, THC[2] - 0.1 * THS])
+      kit.glow(kit.sprite([225, 240, 255]), cylTop.x, cylTop.y, 0.12 * cylTop.s, 0.35 * intro)
+      for (const d of domes) {
+        const c = P(d.c)
+        const R = d.r * c.s
+        const a = kit.T * 0.3 * kit.motion + d.ph
+        if (Math.cos(a) < -0.1) continue
+        ctx.globalCompositeOperation = 'source-over'
+        ctx.globalAlpha = 0.8 * intro
+        ctx.strokeStyle = '#1a2030'
+        ctx.lineWidth = Math.max(1.2, R * 0.25)
+        ctx.beginPath()
+        ctx.moveTo(c.x + Math.sin(a) * R * 0.95, c.y - R * 0.1)
+        ctx.quadraticCurveTo(c.x + Math.sin(a) * R * 0.7, c.y - R, c.x, c.y - R)
+        ctx.stroke()
+        if (d.tube) {
+          ctx.strokeStyle = 'rgba(230,236,245,0.9)'
+          ctx.lineWidth = Math.max(1, R * 0.18)
+          ctx.beginPath()
+          ctx.moveTo(c.x + Math.sin(a) * R * 0.4, c.y - R * 0.7)
+          ctx.lineTo(c.x + Math.sin(a) * R * 1.3, c.y - R * 1.35)
+          ctx.stroke()
+        }
+        ctx.globalCompositeOperation = 'lighter'
+      }
+      const lk = P([JKC[0] - 0.018, JKC[1] + 0.035, JKC[2] - 0.01])
+      kit.glow(kit.sprite([255, 236, 190]), lk.x, lk.y, 0.09 * lk.s, 0.4 * intro)
+    },
+    far(kit, frame) {
+      drawFuji(kit, frame, fuji)
+    },
   }
 }
 
-const sceneCache = new Map<number, KannamiScene>()
+/** 富士山：北西の遠くに大きく。淡い影絵の上に粒子、裾に流れる雲 */
+function drawFuji(kit: DrawKit, frame: FarFrame, fuji: readonly FujiParticle[]): void {
+  const { ctx, P, cam } = kit
+  const fc = P([-1.56, 0, 1.56])
+  const fa = clamp((fc.z - frame.center.z) / 1.3, 0, 1) * frame.intro
+  if (fa <= 0.01) return
+  const yTop = Math.max(6, frame.top - frame.stageHeight * 0.02)
+  const yBase = cam.cy + cam.k * 0.6
+  const Hf = yBase - yTop
+  const Wb = Hf * 1.9
+  const fx = fc.x
+  ctx.globalCompositeOperation = 'source-over'
+  ctx.globalAlpha = fa
+  const g1 = ctx.createLinearGradient(0, yTop, 0, yBase)
+  g1.addColorStop(0, 'rgba(110,140,205,0.2)')
+  g1.addColorStop(0.5, 'rgba(80,108,175,0.12)')
+  g1.addColorStop(1, 'rgba(60,84,150,0)')
+  ctx.beginPath()
+  for (let k = 50; k >= 0; k--) {
+    const v = k / 50
+    ctx.lineTo(fx - fujiHalfWidth(v, -1) * Wb, yTop + v * Hf)
+  }
+  for (let k = 0; k <= 50; k++) {
+    const v = k / 50
+    ctx.lineTo(fx + fujiHalfWidth(v, 1) * Wb, yTop + v * Hf)
+  }
+  ctx.closePath()
+  ctx.fillStyle = g1
+  ctx.fill()
+  for (const q of fuji) {
+    const x = fx + q.u * Wb
+    const y = yTop + q.v * Hf
+    const fade = 1 - Math.pow(q.v, 2.2)
+    let a = (q.snow ? 0.95 : 0.22) * q.lit * fade * (0.7 + 0.3 * Math.sin(kit.T * 1.4 + q.tw))
+    if (q.edge) a = Math.min(1, a * 1.6 + 0.15 * fade)
+    if (a < 0.02) continue
+    ctx.globalAlpha = a * fa
+    ctx.fillStyle = q.snow ? '#EEF4FF' : (q.edge ? '#B9CCF2' : '#8EA6DA')
+    const sz = q.sz * (q.snow ? 1.15 : 1)
+    ctx.fillRect(x - sz / 2, y - sz / 2, sz, sz)
+  }
+  ctx.globalCompositeOperation = 'lighter'
+  kit.glow(kit.sprite([170, 200, 255], true), fx, yTop + Hf * 0.1, Hf * 0.45, 0.16 * fa)
+  kit.cloudBand(cloudParticles().far, fx, yTop + Hf * 0.42, Math.min(Wb * 1.7, kit.W * 1.1), Hf * 0.14, 0.75 * fa, '#D6E2F8')
+  ctx.globalCompositeOperation = 'source-over'
+  ctx.globalAlpha = 1
+}
 
-/** 舞台を作る。同じ密度なら作り直さない */
-export function kannamiScene(density: SceneDensity = { particles: 1 }): KannamiScene {
+const sceneCache = new Map<number, TownScene>()
+
+export function townA(density: SceneDensity = { particles: 1 }): TownScene {
   const hit = sceneCache.get(density.particles)
   if (hit) return hit
-  const scene: KannamiScene = { faces: [], lines: [], trees: [], azaleas: [], fuji: [], sea: [], izu: [], fujiClouds: [], underClouds: [], domes: [] }
-  const b = createBuilder(scene.faces, scene.lines)
+  const faces: TownScene['faces'] = []
+  const lines: TownScene['lines'] = []
+  const b = createBuilder(faces, lines)
+  const azaleas: Azalea[] = []
+  const domes: ObservatoryDome[] = []
+  const trees: Tree[] = []
+  const fuji: FujiParticle[] = []
+  const far = emptyFar()
   buildTerrain(b)
   buildTownHall(b)
   buildHouses(b)
-  buildObservatory(b, scene.domes)
-  buildJukkoku(b, scene.azaleas)
+  buildObservatory(b, domes)
+  buildJukkoku(b, azaleas)
   buildOratche(b)
-  buildForest(scene.trees)
-  buildDistant(density.particles, scene)
+  buildForest(trees)
+  buildDistant(density.particles, fuji, far)
+  const flagAt: Vec3 = [-0.3, heightAt(-0.3, -0.75), -0.75]
+  const scene: TownScene = {
+    faces,
+    lines,
+    trees,
+    glows: azaleas.map(a => ({ p: a.p, c: a.c ? [255, 70, 70] : [255, 80, 150], r: 0.016 })),
+    heightAt,
+    anchors: [
+      [THC[0], THC[1] + 0.34 * 1.16 * THS, THC[2] - 0.1 * THS],
+      [OBC[0] - 0.08 * OBS, OBC[1] + 0.24 * OBS, OBC[2] - 0.1 * OBS],
+      [JKC[0], JKC[1] + 0.08, JKC[2]],
+      [TNC[0] + 0.05, TNC[1] + 0.26, TNC[2] + 0.045],
+      [OBC[0] + 0.2 * OBS, OBC[1] + 0.3 * OBS, OBC[2] + 0.11 * OBS],
+    ],
+    seeds: [THC, OBC, JKC, TNC],
+    flagAt,
+    padAt: [-0.3, 0, -0.88],
+    padDir: Math.PI,
+    launchAt: flagAt,
+    far,
+    createLife: () => createLife(domes, fuji),
+  }
   sceneCache.set(density.particles, scene)
   return scene
-}
-
-let treeSpriteCache: HTMLCanvasElement[] | null = null
-
-/** 木のスプライト3種（針葉樹・広葉樹・細い針葉樹） */
-export function treeSprites(): HTMLCanvasElement[] {
-  if (treeSpriteCache) return treeSpriteCache
-  const fills = ['rgba(26,104,70,0.9)', 'rgba(34,122,74,0.9)', 'rgba(22,90,66,0.9)']
-  const edges = ['rgba(130,255,190,0.95)', 'rgba(160,255,170,0.95)', 'rgba(110,235,200,0.95)']
-  treeSpriteCache = [0, 1, 2].map((kind) => {
-    const c = document.createElement('canvas')
-    c.width = 40
-    c.height = 56
-    const x = c.getContext('2d')
-    if (!x) throw new Error('Canvas 2D を使えない')
-    x.fillStyle = fills[kind] ?? 'rgba(26,104,70,0.9)'
-    x.strokeStyle = edges[kind] ?? 'rgba(130,255,190,0.95)'
-    x.lineWidth = 1.6
-    x.lineJoin = 'round'
-    if (kind === 1) {
-      x.beginPath()
-      x.arc(20, 22, 14, 0, TAU)
-      x.arc(11, 30, 9, 0, TAU)
-      x.arc(29, 30, 9, 0, TAU)
-      x.fill()
-      x.beginPath()
-      x.arc(20, 22, 14, Math.PI * 0.95, Math.PI * 2.05)
-      x.stroke()
-      x.beginPath()
-      x.arc(11, 30, 9, Math.PI * 0.5, Math.PI * 1.3)
-      x.stroke()
-      x.beginPath()
-      x.arc(29, 30, 9, -Math.PI * 0.3, Math.PI * 0.5)
-      x.stroke()
-      x.fillRect(18, 38, 4, 14)
-    }
-    else {
-      const k = kind === 2 ? 0.8 : 1
-      for (const t of [[20, 3, 14, 26], [20, 14, 17, 40], [20, 26, 19, 52]] as const) {
-        x.beginPath()
-        x.moveTo(t[0], t[1])
-        x.lineTo(t[0] + t[2] * k, t[3])
-        x.lineTo(t[0] - t[2] * k, t[3])
-        x.closePath()
-        x.fill()
-        x.stroke()
-      }
-    }
-    return c
-  })
-  return treeSpriteCache
-}
-
-let starCache: HTMLCanvasElement | null = null
-
-/** 星空（UI モックの KnScene の値。オリジナル版の星より少し多く明るい） */
-export function kannamiStars(): HTMLCanvasElement {
-  if (starCache) return starCache
-  const c = document.createElement('canvas')
-  c.width = 1024
-  c.height = 1024
-  const x = c.getContext('2d')
-  if (!x) throw new Error('Canvas 2D を使えない')
-  const r = seeded(5)
-  for (let k = 0; k < 760; k++) {
-    x.fillStyle = `rgba(220,230,255,${0.15 + r() * 0.6})`
-    x.beginPath()
-    x.arc(r() * 1024, r() * 1024, 0.3 + r() * 0.9, 0, TAU)
-    x.fill()
-  }
-  starCache = c
-  return c
 }

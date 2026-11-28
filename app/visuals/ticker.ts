@@ -6,6 +6,11 @@ const subscribers = new Set<FrameFn>()
 let handle = 0
 
 function tick(now: number): void {
+  // 最後の画面が抜けた後に届いたフレームでは、ループを続けない（次の画面が来たら始め直す）
+  if (subscribers.size === 0) {
+    handle = 0
+    return
+  }
   handle = requestAnimationFrame(tick)
   for (const fn of subscribers) {
     try {

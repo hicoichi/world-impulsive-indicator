@@ -4,10 +4,12 @@
 //   トークンは評価対象をまたいで共通（上限はサーバーが対象ごとに数える）
 // - 上限の判定はサーバーが行い、ここでは結果を返すだけ
 // - オリジナル版（world）は対象を付けずに呼ぶ（対象を足す前と同じ URL・本文。CloudFront のキャッシュも共通）
+// - 街ページは target の代わりに page（ページ ID）を付ける（docs/world-api-design.md §9）
 
 import { IMPULSE_KEYS, type ImpulseKey } from '#shared/domain/impulse'
 import { recordOf } from '#shared/domain/record'
-import { DEFAULT_TARGET, TARGETS, type TargetKey } from '#shared/domain/target'
+import { pageScope } from '#shared/domain/page'
+import { DEFAULT_TARGET, scopeDefinition, type TargetKey } from '#shared/domain/target'
 import { parseTargetState } from '#shared/domain/worldState'
 import type { Remaining, SubmitResult, WorldSource } from './worldSource'
 
@@ -60,6 +62,8 @@ export interface ApiWorldSourceOptions<K extends string = ImpulseKey> {
   baseUrl: string
   /** 評価対象。省略時はオリジナル版 */
   target?: TargetKey
+  /** 街ページの ID。指定したら target は使わない */
+  page?: string
   /** その対象の衝動のキー。省略時はオリジナル版の衝動 */
   keys?: readonly K[]
   fetch?: typeof fetch
@@ -76,7 +80,7 @@ function toRemaining<K extends string>(value: unknown, keys: readonly K[]): Rema
   })
 }
 
-async function readJson(response: Response): Promise<Record<string, unknown>> {
+export async function readJson(response: Response): Promise<Record<string, unknown>> {
   try {
     const value: unknown = await response.json()
     return typeof value === 'object' && value !== null ? { ...value } : {}
@@ -86,14 +90,25 @@ async function readJson(response: Response): Promise<Record<string, unknown>> {
   }
 }
 
+/** 匿名セッションを発行してトークンを保存する。query はその対象・ページの残り枠を受け取るためのもの */
+export async function issueSession(baseUrl: string, doFetch: typeof fetch, storage: TokenStorage, query = ''): Promise<string> {
+  const response = await doFetch(`${baseUrl}/v1/sessions${query}`, { method: 'POST' })
+  if (!response.ok) throw new Error(`セッションを発行できなかった（HTTP ${response.status}）`)
+  const body = await readJson(response)
+  if (typeof body.token !== 'string' || !body.token) throw new Error('セッションの応答が不正')
+  storage.set(body.token)
+  return body.token
+}
+
 export function createApiWorldSource(options: ApiWorldSourceOptions<ImpulseKey>): WorldSource<ImpulseKey>
-export function createApiWorldSource<K extends string>(options: ApiWorldSourceOptions<K> & { target: TargetKey, keys: readonly K[] }): WorldSource<K>
+export function createApiWorldSource<K extends string>(options: ApiWorldSourceOptions<K> & ({ target: TargetKey } | { page: string }) & { keys: readonly K[] }): WorldSource<K>
 export function createApiWorldSource(options: ApiWorldSourceOptions<string>): WorldSource<string> {
   const keys: readonly string[] = options.keys ?? IMPULSE_KEYS
   const target = options.target ?? DEFAULT_TARGET
-  const { usesRegion } = TARGETS[target]
+  const page = options.page
+  const { usesRegion } = scopeDefinition(page ? pageScope(page) : target)
   // オリジナル版は対象を付けない（今までと同じ URL・本文にする）
-  const query = target === DEFAULT_TARGET ? '' : `?target=${target}`
+  const query = page ? `?page=${encodeURIComponent(page)}` : target === DEFAULT_TARGET ? '' : `?target=${target}`
   const baseUrl = options.baseUrl.replace(/\/+$/, '')
   const doFetch = options.fetch ?? globalThis.fetch.bind(globalThis)
   const storage = options.storage ?? createBrowserTokenStorage()
@@ -102,20 +117,14 @@ export function createApiWorldSource(options: ApiWorldSourceOptions<string>): Wo
     if (typeof value === 'string' && value) storage.set(value)
   }
 
-  async function createSession(): Promise<string> {
-    const response = await doFetch(`${baseUrl}/v1/sessions${query}`, { method: 'POST' })
-    if (!response.ok) throw new Error(`セッションを発行できなかった（HTTP ${response.status}）`)
-    const body = await readJson(response)
-    if (typeof body.token !== 'string' || !body.token) throw new Error('セッションの応答が不正')
-    storage.set(body.token)
-    return body.token
-  }
+  const createSession = () => issueSession(baseUrl, doFetch, storage, query)
 
   function postVote(token: string, impulse: string, voteId: string, region: string | null): Promise<Response> {
     // 地方は使うときだけ付ける。緯度経度は送らない（docs/world-api-design.md Q-06b）。
     // 位置情報を使わない対象には、地方を渡されても送らない（サーバーも 400 で拒否する。§8.4）
     const body: Record<string, string> = { impulse, voteId }
-    if (target !== DEFAULT_TARGET) body.target = target
+    if (page) body.page = page
+    else if (target !== DEFAULT_TARGET) body.target = target
     if (region && usesRegion) body.region = region
     return doFetch(`${baseUrl}/v1/votes`, {
       method: 'POST',

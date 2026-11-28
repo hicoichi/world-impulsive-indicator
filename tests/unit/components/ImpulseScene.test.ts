@@ -1,11 +1,11 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, test, vi } from 'vitest'
 import { IMPULSE_KEYS, IMPULSE_LABELS } from '#shared/domain/impulse'
-import { KANNAMI_IMPULSE_KEYS, KANNAMI_IMPULSE_LABELS } from '#shared/domain/target'
+import { TOWN_IMPULSE_KEYS, TOWN_IMPULSE_LABELS } from '#shared/domain/page'
 import ImpulseScene from '../../../app/components/ImpulseScene.vue'
 import type { ImpulseView } from '../../../app/composables/useWorld'
 import type { EffectChoice } from '../../../app/domain/effectLottery'
-import { IMPULSE_THEMES, KANNAMI_THEMES, type ImpulseTheme } from '../../../app/domain/impulseTheme'
+import { IMPULSE_THEMES, TOWN_THEMES, type ImpulseTheme } from '../../../app/domain/impulseTheme'
 import { IDLE_VISUAL } from '../../../app/domain/visualState'
 import type { SceneEngine } from '../../../app/visuals/sceneEngine'
 
@@ -90,11 +90,15 @@ describe('ImpulseScene', () => {
     expect(mountScene().get('canvas').attributes('aria-hidden')).toBe('true')
   })
 
-  test.each(KANNAMI_IMPULSE_KEYS)('函南町版も同じ画面で、見出しと衝動名を出す（%s）', (impulse) => {
-    const wrapper = mountScene({ label: KANNAMI_IMPULSE_LABELS[impulse], theme: KANNAMI_THEMES[impulse] })
-    expect(wrapper.find('.overline').text()).toBe(KANNAMI_THEMES[impulse].overline)
-    expect(wrapper.find('.name').text()).toBe(KANNAMI_IMPULSE_LABELS[impulse])
-    expect(wrapper.get('button.vote').text()).toBe(KANNAMI_IMPULSE_LABELS[impulse])
+  test.each(TOWN_IMPULSE_KEYS)('街ページも同じ画面で、見出しと衝動名を出す（%s）', (impulse) => {
+    const wrapper = mountScene({ label: TOWN_IMPULSE_LABELS[impulse], theme: TOWN_THEMES[impulse] })
+    expect(wrapper.find('.overline').text()).toBe(TOWN_THEMES[impulse].overline)
+    expect(wrapper.find('.name').text()).toBe(TOWN_IMPULSE_LABELS[impulse])
+    expect(wrapper.get('button.vote').text()).toBe(TOWN_IMPULSE_LABELS[impulse])
+  })
+
+  test('街ページの見出しの番号は 骨を埋めたい → 一揆したい → 荷物をまとめたい の順', () => {
+    expect(TOWN_IMPULSE_KEYS.map(key => TOWN_THEMES[key].overline.slice(0, 2))).toEqual(['01', '02', '03'])
   })
 
   test('投票を受け付けたら、抽選結果を描画エンジンに渡す。上限なら渡さない', async () => {

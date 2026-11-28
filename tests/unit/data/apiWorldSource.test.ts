@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from 'vitest'
 import { createApiWorldSource, SESSION_TOKEN_HEADER, type TokenStorage } from '../../../app/data/apiWorldSource'
+import { TOWN_IMPULSE_KEYS } from '#shared/domain/page'
 import { KANNAMI_IMPULSE_KEYS } from '#shared/domain/target'
 
 const BASE = 'https://api.example.test/'
@@ -170,5 +171,37 @@ describe('World API のクライアント（函南町版。docs/world-api-design
     const { source, calls } = setup(() => json(200, { result: 'accepted', token: 't', remaining: FULL }), 'tok')
     await source.submitVote('ikki', 'v1', 'kanto')
     expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ impulse: 'ikki', voteId: 'v1', region: 'kanto' })
+  })
+})
+
+describe('World API のクライアント（街ページ。docs/world-api-design.md §9）', () => {
+  const TOWN_FULL = { settle: 100, ikki: 100, pack: 100 }
+
+  function setupTown(handler: Handler, token: string | null = null) {
+    const calls: { url: string, init?: RequestInit }[] = []
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input)
+      calls.push({ url, init })
+      return handler(url, init)
+    })
+    const source = createApiWorldSource({ baseUrl: BASE, page: 'abcdefgh', keys: TOWN_IMPULSE_KEYS, fetch: fetchMock, storage: memoryStorage(token) })
+    return { source, calls }
+  }
+
+  test('集計・残り枠・セッションは ?page= で呼び、衝動は 骨を埋めたい・一揆したい・荷物をまとめたい', async () => {
+    const { source, calls } = setupTown((url) => {
+      if (url.includes('/v1/state')) return json(200, { page: 'abcdefgh', impulses: { settle: { votes: 3, momentum: 2 }, ikki: { votes: 0, momentum: 0 }, pack: { votes: 1, momentum: 1 } } })
+      if (url.includes('/v1/sessions?')) return json(201, { token: 'new', remaining: TOWN_FULL })
+      if (url.includes('/v1/sessions/me')) return json(200, { token: 'r', remaining: TOWN_FULL })
+      return json(200, { result: 'accepted', token: 't', remaining: { ...TOWN_FULL, settle: 99 } })
+    })
+    expect((await source.fetchState()).settle.votes).toBe(3)
+    expect(calls[0]?.url).toBe('https://api.example.test/v1/state?page=abcdefgh')
+    await source.submitVote('settle', 'v1', 'kanto')
+    expect(calls[1]?.url).toBe('https://api.example.test/v1/sessions?page=abcdefgh')
+    // 位置情報は使わないので、地方を渡されても送らない。target も付けない
+    expect(JSON.parse(String(calls[2]?.init?.body))).toEqual({ impulse: 'settle', voteId: 'v1', page: 'abcdefgh' })
+    await source.fetchRemaining()
+    expect(calls.at(-1)?.url).toBe('https://api.example.test/v1/sessions/me?page=abcdefgh')
   })
 })

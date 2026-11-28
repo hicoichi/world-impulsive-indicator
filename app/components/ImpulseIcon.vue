@@ -1,10 +1,10 @@
 <script setup lang="ts">
 // 投票ボタンのアイコン。SVG は UI モック（JpScene・KnScene）のもの。
-// 一揆したい（旗）はオリジナル版と函南町版で同じ
+// 一揆したい（旗）はオリジナル版と街ページで同じ
 import type { ImpulseKey } from '#shared/domain/impulse'
-import type { KannamiImpulseKey } from '#shared/domain/target'
+import type { TownImpulseKey } from '#shared/domain/page'
 
-defineProps<{ impulse: ImpulseKey | KannamiImpulseKey }>()
+defineProps<{ impulse: ImpulseKey | TownImpulseKey }>()
 </script>
 
 <template>

@@ -23,6 +23,11 @@ export function useLoopTrack(track: Ref<HTMLElement | null>, options: LoopTrackO
   let settleTimer: ReturnType<typeof setTimeout> | undefined
   let lastWheelAt = Number.NEGATIVE_INFINITY
   let resizeObserver: ResizeObserver | undefined
+  /**
+   * 最後に位置を合わせたときの幅。隠していた画面（幅 0）を再び出すと、ブラウザがスクロール位置を 0 に戻して
+   * scroll が先に届くことがある。位置を合わせ直すまでの scroll は、表示中の衝動を変えないよう無視する
+   */
+  let placedWidth = -1
 
   function width(element: HTMLElement): number {
     return element.clientWidth || 1
@@ -67,7 +72,7 @@ export function useLoopTrack(track: Ref<HTMLElement | null>, options: LoopTrackO
 
   function onScroll(): void {
     const element = track.value
-    if (!element) return
+    if (!element || element.clientWidth !== placedWidth) return
     const index = indexAt(positionNow(element), count)
     if (index !== current.value) current.value = index
     clearTimeout(settleTimer)
@@ -99,9 +104,13 @@ export function useLoopTrack(track: Ref<HTMLElement | null>, options: LoopTrackO
     const element = track.value
     if (!element) return
     jumpTo(element, positionOf(current.value))
-    // 画面の幅が変わっても、表示中の衝動の位置に合わせ直す
+    placedWidth = element.clientWidth
+    // 画面の幅が変わっても（隠した画面を出したときも）、表示中の衝動の位置に合わせ直す
     resizeObserver = new ResizeObserver(() => {
-      if (track.value) jumpTo(track.value, positionOf(current.value))
+      const el = track.value
+      if (!el) return
+      jumpTo(el, positionOf(current.value))
+      placedWidth = el.clientWidth
     })
     resizeObserver.observe(element)
   })
