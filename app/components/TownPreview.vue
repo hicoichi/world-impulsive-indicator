@@ -48,25 +48,26 @@ onBeforeUnmount(() => engine?.destroy())
 <template>
   <div
     ref="root"
-    class="preview"
+    class="town-preview"
     aria-hidden="true"
   >
     <canvas
       ref="canvas"
-      class="canvas"
+      class="town-preview-canvas"
     />
   </div>
 </template>
 
 <style scoped>
-.preview {
+/* 外側のクラス名は親（作成画面）の .preview と重ならない名前にする。子部品の一番外側の要素には親の scoped CSS も効くため */
+.town-preview {
   position: absolute;
   inset: 0;
   overflow: hidden;
   background: var(--color-space);
 }
 
-.canvas {
+.town-preview-canvas {
   position: absolute;
   inset: 0;
   width: 100%;

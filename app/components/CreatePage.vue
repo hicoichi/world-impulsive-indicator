@@ -74,7 +74,7 @@ async function create(): Promise<void> {
 </script>
 
 <template>
-  <div class="root">
+  <div class="create-page">
     <div class="scroll">
       <div class="top">
         <button
@@ -138,7 +138,7 @@ async function create(): Promise<void> {
             :maxlength="PAGE_NAME_MAX_LENGTH"
             autocomplete="off"
             enterkeyhint="done"
-            placeholder="例：函南町、船橋市、横浜市、渋谷区"
+            placeholder="例：札幌市、横浜市、渋谷区"
             :value="name"
             :aria-invalid="nameError ? true : undefined"
             aria-describedby="create-name-hint create-name-error"
@@ -291,7 +291,7 @@ async function create(): Promise<void> {
 </template>
 
 <style scoped>
-.root {
+.create-page {
   position: absolute;
   inset: 0;
   overflow: hidden;

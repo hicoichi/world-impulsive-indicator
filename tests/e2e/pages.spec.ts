@@ -116,8 +116,29 @@ test.describe('SCR-02 ページ作成', () => {
     await toCreate(page)
     for (const town of ['A', 'B', 'C', 'D']) await page.getByRole('radio', { name: new RegExp(`街タイプ${town}`) }).click()
     await expect.poll(() => page.locator('.layer[data-screen="create"] canvas').count()).toBe(5)
+    // サムネイルはカードの枠いっぱいに描かれ、街が見えている（中身が空でない）
+    const brightness = () => page.locator('.thumb canvas').evaluateAll(list => list.map((el) => {
+      const c = el as HTMLCanvasElement
+      const box = c.getBoundingClientRect()
+      const frame = c.closest('.thumb')?.getBoundingClientRect()
+      const x = c.getContext('2d')
+      if (!x || !frame || c.width < 2 || Math.abs(box.width - frame.width) > 1 || Math.abs(box.height - frame.height) > 1) return 0
+      const d = x.getImageData(0, 0, c.width, c.height).data
+      let bright = 0
+      for (let i = 0; i < d.length; i += 16) if ((d[i] ?? 0) + (d[i + 1] ?? 0) + (d[i + 2] ?? 0) > 200) bright++
+      return bright
+    }))
+    await expect.poll(async () => (await brightness()).every(n => n > 50), { timeout: 10_000 }).toBe(true)
     await page.waitForTimeout(800)
     expect(errors).toEqual([])
+  })
+
+  test('PC では大きなプレビューが設定の欄のすぐ右から始まる', async ({ page }) => {
+    test.skip((page.viewportSize()?.width ?? 0) < 900, 'PC の配置だけ')
+    await toCreate(page)
+    const panel = (await page.locator('form.panel').boundingBox())!
+    const preview = (await page.locator('.layer[data-screen="create"] .preview canvas').boundingBox())!
+    expect(Math.abs(preview.x - (panel.x + panel.width))).toBeLessThanOrEqual(1)
   })
 
   test('画面内に収まり、横スクロールバーが出ない', async ({ page }) => {
@@ -199,6 +220,46 @@ test.describe('SCR-03 感情表明ページ', () => {
     await page.getByRole('button', { name: 'トップページへ戻る' }).click()
     await settled(page, 'top')
     expect(page.url()).not.toContain('#/p/')
+  })
+
+  test('トップの「最近のページ」から、作ったページ・開いたページへ戻れる。消せる', async ({ page }) => {
+    await expect(page.getByRole('button', { name: /最近のページ/ })).toHaveCount(0)
+    const first = await createPage(page, '札幌市')
+    await page.getByRole('button', { name: 'トップページへ戻る' }).click()
+    await settled(page, 'top')
+    await createPage(page, '横浜市', { town: '街タイプC' })
+    await page.getByRole('button', { name: 'トップページへ戻る' }).click()
+    await settled(page, 'top')
+    await page.getByRole('button', { name: /最近のページ/ }).click()
+    const dialog = page.getByRole('dialog', { name: 'この端末で開いたページ' })
+    await expect(dialog.locator('.name')).toHaveText(['横浜市', '札幌市'])
+    // 再読み込みしても覚えている
+    await page.reload()
+    await expectActive(page, '一揆したい')
+    await page.getByRole('button', { name: /最近のページ/ }).click()
+    await dialog.getByRole('button', { name: /^札幌市 街タイプ/ }).click()
+    await settled(page, 'page')
+    await expect(page.locator('.title h1')).toHaveText('札幌市')
+    expect(page.url()).toContain(`#/p/${first}`)
+    await page.getByRole('button', { name: 'トップページへ戻る' }).click()
+    await settled(page, 'top')
+    await page.getByRole('button', { name: /最近のページ/ }).click()
+    await dialog.getByRole('button', { name: '横浜市 を履歴から消す' }).click()
+    await expect(dialog.locator('.name')).toHaveText(['札幌市'])
+  })
+
+  test('「最近のページ」の入口はヘッダーと重ならず、画面内に収まる', async ({ page }) => {
+    await createPage(page, '渋谷区')
+    await page.getByRole('button', { name: 'トップページへ戻る' }).click()
+    await settled(page, 'top')
+    const entry = (await page.getByRole('button', { name: /最近のページ/ }).boundingBox())!
+    const viewport = page.viewportSize()!
+    expect(entry.x + entry.width).toBeLessThanOrEqual(viewport.width)
+    for (const name of ['新しいページを作る', '設定']) {
+      const other = (await page.getByRole('button', { name, exact: true }).boundingBox())!
+      const overlap = entry.x < other.x + other.width && other.x < entry.x + entry.width && entry.y < other.y + other.height && other.y < entry.y + entry.height
+      expect(overlap).toBe(false)
+    }
   })
 
   test('存在しないページは説明とトップへの帰り道を出す', async ({ page }) => {

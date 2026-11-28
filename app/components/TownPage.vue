@@ -23,6 +23,10 @@ const props = defineProps<{
 const emit = defineEmits<{
   back: []
   reopen: []
+  /** ページを表示できた（この端末の履歴に残す） */
+  visited: [page: PageInfo]
+  /** ページが見つからなかった（履歴から外す） */
+  missing: [id: string]
 }>()
 
 type Load = { state: 'loading' } | { state: 'ready', page: PageInfo } | { state: 'missing' } | { state: 'error' }
@@ -54,6 +58,8 @@ async function fetchPage(): Promise<void> {
   try {
     const found = await props.pageSource.fetchPage(props.id)
     load.value = found ? { state: 'ready', page: found } : { state: 'missing' }
+    if (found) emit('visited', found)
+    else emit('missing', props.id)
   }
   catch {
     load.value = { state: 'error' }
@@ -61,14 +67,15 @@ async function fetchPage(): Promise<void> {
 }
 
 onMounted(() => {
-  if (!props.initial) void fetchPage()
+  if (props.initial) emit('visited', props.initial)
+  else void fetchPage()
   if (props.notice) showToast(props.notice, NOTICE_MS)
 })
 onBeforeUnmount(() => clearTimeout(toastTimer))
 </script>
 
 <template>
-  <div class="root">
+  <div class="town-page">
     <TownBoard
       v-if="page && source"
       :key="page.id"
@@ -207,7 +214,7 @@ onBeforeUnmount(() => clearTimeout(toastTimer))
 </template>
 
 <style scoped>
-.root {
+.town-page {
   position: absolute;
   inset: 0;
   overflow: hidden;

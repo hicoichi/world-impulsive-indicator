@@ -5,6 +5,7 @@
 // - 函南町版への切替（モードのタブ）は廃止した（MVP USM US-01）。函南町版の API とデータは残している
 // - 街ページは URL（#/p/<ページ ID>）で直接開ける（US-08）
 // - オリジナル版の画面は作り直さずに隠すだけにする（戻ったときにすぐ見えるように）。隠している間は集計を取りに行かない
+// - この端末で作った・開いた街ページを覚え、トップの「最近のページ」から戻れるようにする（docs/frontend-plan.md §6.6）
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { IMPULSE_KEYS, IMPULSE_LABELS, type ImpulseKey } from '#shared/domain/impulse'
 import type { PageInfo } from '#shared/domain/page'
@@ -12,10 +13,12 @@ import CreatePage from './components/CreatePage.vue'
 import ImpulseIcon from './components/ImpulseIcon.vue'
 import ImpulseScene from './components/ImpulseScene.vue'
 import LoopTrack from './components/LoopTrack.vue'
+import RecentPages from './components/RecentPages.vue'
 import RegionPill from './components/RegionPill.vue'
 import SettingsMenu from './components/SettingsMenu.vue'
 import TownPage from './components/TownPage.vue'
 import { useRareSetting } from './composables/useRareSetting'
+import { useRecentPages } from './composables/useRecentPages'
 import { useRegion } from './composables/useRegion'
 import { useScreen } from './composables/useScreen'
 import { useWorld } from './composables/useWorld'
@@ -28,6 +31,7 @@ const config = useRuntimeConfig()
 const apiBaseUrl = String(config.public.apiBaseUrl ?? '')
 const region = useRegion()
 const rare = useRareSetting()
+const recent = useRecentPages()
 const world = useWorld({
   source: createWorldSource(apiBaseUrl),
   region: () => region.region.value,
@@ -81,6 +85,7 @@ function reopen(): void {
 onMounted(() => {
   region.restore()
   rare.restore()
+  recent.restore()
   if (isTop.value) world.start()
 })
 onBeforeUnmount(() => world.stop())
@@ -122,6 +127,12 @@ const warpBackground = computed(() => (isTop.value
           </ImpulseScene>
         </template>
       </LoopTrack>
+
+      <RecentPages
+        :pages="recent.pages.value"
+        @open="id => go({ name: 'page', id })"
+        @remove="recent.remove"
+      />
 
       <header class="head">
         <div class="right">
@@ -184,6 +195,8 @@ const warpBackground = computed(() => (isTop.value
         :notice="justCreated && justCreated.id === pageId ? CREATED_NOTICE : null"
         @back="goTop"
         @reopen="reopen"
+        @visited="recent.visit"
+        @missing="recent.remove"
       />
     </div>
 
