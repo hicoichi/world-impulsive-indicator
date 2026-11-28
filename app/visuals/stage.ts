@@ -99,6 +99,8 @@ export interface Mode {
 
 export interface EngineOptions extends SceneEngineOptions {
   impulse: ImpulseKey
+  /** サービスのトップでは、地形と装飾の光だけを描く */
+  ambient?: boolean
 }
 
 export interface Engine extends SceneEngine {
@@ -145,7 +147,7 @@ function devicePixelRatioCap(): number {
 }
 
 export function createEngine(options: EngineOptions): Engine {
-  const { canvas, root, stage: stageEl, impulse } = options
+  const { canvas, root, stage: stageEl, impulse, ambient = false } = options
   const context = canvas.getContext('2d')
   if (!context) throw new Error('Canvas 2D を使えない')
   const ctx: CanvasRenderingContext2D = context
@@ -153,7 +155,7 @@ export function createEngine(options: EngineOptions): Engine {
   const intro = options.intro && !reducedMotion
 
   const geo = geography()
-  const weights = heatWeights(geo.land)
+  const weights = ambient ? null : heatWeights(geo.land)
   const landHeat = new Float32Array(geo.land.length)
   const [accent, accent2] = ACCENTS[impulse]
   const SA = sprite(accent)
@@ -231,7 +233,7 @@ export function createEngine(options: EngineOptions): Engine {
     originRegion: null,
   }
 
-  const mode: Mode = impulse === 'ikki' ? createIkkiMode(stage) : impulse === 'exodus' ? createExodusMode(stage) : createFestivalMode(stage)
+  const mode: Mode | null = ambient ? null : impulse === 'ikki' ? createIkkiMode(stage) : impulse === 'exodus' ? createExodusMode(stage) : createFestivalMode(stage)
 
   /** 投票のたびに起点に出る波紋 */
   function ping(): void {
@@ -255,7 +257,7 @@ export function createEngine(options: EngineOptions): Engine {
   function resize(): void {
     frame.W = Math.max(1, root.offsetWidth)
     frame.H = Math.max(1, root.offsetHeight)
-    DPR = devicePixelRatioCap()
+    DPR = Math.min(devicePixelRatioCap(), ambient ? 1.5 : 2)
     canvas.width = Math.round(frame.W * DPR)
     canvas.height = Math.round(frame.H * DPR)
   }
@@ -271,7 +273,7 @@ export function createEngine(options: EngineOptions): Engine {
     let zt = 1
     for (const e of effects) if (e.zoom && Math.abs(e.zoom - 1) > Math.abs(zt - 1)) zt = e.zoom
     cam.zoom += (zt - cam.zoom) * Math.min(1, frame.dt * 2)
-    cam.R = Math.min(sh * 2.15, sw * 3.3) * cam.zoom
+    cam.R = Math.min(sh * 2.15, sw * 3.3) * cam.zoom * (ambient ? 0.8 : 1)
     // 動きを減らす設定のときは、カメラのゆっくりした揺れを止める
     const sway = reducedMotion ? 0 : 1
     cam.lon0 = (137.6 + Math.sin(frame.T * 0.07) * 0.8 * sway) * D2R
@@ -284,6 +286,7 @@ export function createEngine(options: EngineOptions): Engine {
   }
 
   function easeVisual(): void {
+    if (!weights) return
     const k = Math.min(1, frame.dt * VISUAL_EASE_PER_SEC)
     activity += (activityTarget - activity) * k
     for (const a of anchors) a.heat += (a.target - a.heat) * k
@@ -412,6 +415,21 @@ export function createEngine(options: EngineOptions): Engine {
     })
   }
 
+  /** トップの光は集計と独立したゆっくりした明滅にする */
+  function drawAmbientLights(): void {
+    const time = reducedMotion ? 0 : frame.T
+    anchors.forEach((anchor, index) => {
+      const p = proj(anchor.vec)
+      if (!p.vis) return
+      const pulse = 0.5 + 0.5 * Math.sin(time * 0.8 + index * 2)
+      glow(SAs, p.x, p.y, 12 + 18 * pulse, 0.54)
+      glow(SC, p.x, p.y, 3 + pulse * 3, 0.78)
+      if (reducedMotion) return
+      const drift = (time * 0.23 + index * 0.37) % 1
+      glow(SW, p.x + drift * 9, p.y - drift * 52, 3, Math.sin(drift * Math.PI) * 0.7)
+    })
+  }
+
   /** 熱い地方から立ち上る光の粒。にぎわいが大きいほど多い */
   function drawMotes(): void {
     const { dt, S } = frame
@@ -500,7 +518,13 @@ export function createEngine(options: EngineOptions): Engine {
 
   let last = performance.now()
 
+  let ambientDirty = true
+
   function render(now: number): void {
+    if (ambient && document.hidden) return
+    const needsResize = root.offsetWidth !== frame.W || root.offsetHeight !== frame.H
+    if (ambient && !ambientDirty && !needsResize && (reducedMotion || now - last < 1000 / 30)) return
+    ambientDirty = false
     // 画面外（隣の衝動）にいる間は描かない。スワイプ中は隣も見えるので描く
     const vr = root.getBoundingClientRect()
     if (vr.width < 2 || vr.right <= 0 || vr.left >= (window.innerWidth || 1e9)) {
@@ -513,17 +537,22 @@ export function createEngine(options: EngineOptions): Engine {
     if (dt > 0.1) dt = 0.1
     frame.dt = dt
     frame.T += dt
-    if (Math.abs(root.offsetWidth - frame.W) > 0.5 || Math.abs(root.offsetHeight - frame.H) > 0.5) resize()
+    if (needsResize) resize()
     updateCamera()
     easeVisual()
     drawBackground()
     drawHorizon()
     drawGlobeDots()
     drawLand()
-    drawMotes()
-    mode.drawPersistent()
-    drawLabels()
-    drawEffects()
+    if (mode) {
+      drawMotes()
+      mode.drawPersistent()
+      drawLabels()
+      drawEffects()
+    }
+    else {
+      drawAmbientLights()
+    }
     drawVignette()
   }
 
@@ -541,12 +570,14 @@ export function createEngine(options: EngineOptions): Engine {
       stage.origin = region ? stage.anchorOf(region).vec : ORIGIN
     },
     play(choice) {
+      if (!mode) return
       ping()
       if (choice.kind === 'rare') mode.rare()
       else mode.normal[choice.index % mode.normal.length]?.()
     },
     setReducedMotion(value) {
       reducedMotion = value
+      ambientDirty = true
     },
     destroy() {
       unsubscribe()

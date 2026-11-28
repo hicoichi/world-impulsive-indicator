@@ -1,15 +1,10 @@
 <script setup lang="ts">
-// メイン画面1枚。トップ（オリジナル版）・ページ作成・街ページを、ページ遷移せずに切り替える（MVP USM §4）。
-// 配置と切替の演出は UI モック（docs/MVP_SP版_画面遷移あり/App.dc.html）の値。
-//
-// - 函南町版への切替（モードのタブ）は廃止した（MVP USM US-01）。函南町版の API とデータは残している
-// - 街ページは URL（#/p/<ページ ID>）で直接開ける（US-08）
-// - オリジナル版の画面は作り直さずに隠すだけにする（戻ったときにすぐ見えるように）。隠している間は集計を取りに行かない
-// - この端末で作った・開いた街ページを覚え、トップの「最近のページ」から戻れるようにする（docs/frontend-plan.md §6.6）
+// サービスのトップ・地球・ページ作成・街ページを、リロードせずに切り替える。
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { IMPULSE_KEYS, IMPULSE_LABELS, type ImpulseKey } from '#shared/domain/impulse'
 import type { PageInfo } from '#shared/domain/page'
 import CreatePage from './components/CreatePage.vue'
+import HomeScreen from './components/HomeScreen.vue'
 import ImpulseIcon from './components/ImpulseIcon.vue'
 import ImpulseScene from './components/ImpulseScene.vue'
 import LoopTrack from './components/LoopTrack.vue'
@@ -42,6 +37,15 @@ const createSource = (pageId: string) => createTownSource(apiBaseUrl, pageId)
 
 const { screen, visit, go } = useScreen()
 const isTop = computed(() => screen.value.name === 'top')
+useHead(() => isTop.value
+  ? {
+      title: 'WORLD IMPULSIVE INDICATOR',
+      meta: [{ name: 'description', content: '作品や街など関心のあるものに気持ちを向けるページを作ろう。' }],
+    }
+  : {})
+
+const isEarth = computed(() => screen.value.name === 'earth')
+const earthOpened = ref(false)
 const pageId = computed(() => (screen.value.name === 'page' ? screen.value.id : null))
 
 /** 作成した直後のページ（取得し直さずに表示する）と、そのときに出す知らせ */
@@ -58,9 +62,12 @@ watch(visit, () => {
   switched.value = true
 })
 
-// 表示中のときだけ、オリジナル版の集計を取りに行く
-watch(isTop, (top) => {
-  if (top) world.start()
+// 地球を初めて開くまで投票画面をマウントせず、戻ったときは表示状態を引き継ぐ。
+watch(isEarth, (earth) => {
+  if (earth) {
+    earthOpened.value = true
+    world.start()
+  }
   else world.stop()
 })
 
@@ -86,7 +93,6 @@ onMounted(() => {
   region.restore()
   rare.restore()
   recent.restore()
-  if (isTop.value) world.start()
 })
 onBeforeUnmount(() => world.stop())
 
@@ -100,12 +106,25 @@ const warpBackground = computed(() => (isTop.value
 <template>
   <main class="app">
     <div
-      v-show="isTop"
+      v-if="isTop"
       class="layer"
-      :class="{ enter: switched && isTop }"
+      :class="{ enter: switched }"
       data-screen="top"
-      :aria-hidden="!isTop || undefined"
-      :inert="!isTop"
+    >
+      <HomeScreen
+        @create="go({ name: 'create' })"
+        @earth="go({ name: 'earth' })"
+      />
+    </div>
+
+    <div
+      v-if="earthOpened"
+      v-show="isEarth"
+      class="layer"
+      :class="{ enter: switched && isEarth }"
+      data-screen="earth"
+      :aria-hidden="!isEarth || undefined"
+      :inert="!isEarth"
     >
       <LoopTrack
         :items="IMPULSE_KEYS"
@@ -135,6 +154,24 @@ const warpBackground = computed(() => (isTop.value
       />
 
       <header class="head">
+        <button
+          type="button"
+          class="new home-link"
+          aria-label="トップへ戻る"
+          @click="goTop"
+        >
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          ><path d="m15 18-6-6 6-6" /></svg>
+        </button>
         <div class="right">
           <!-- ページ作成は二次的な導線。投票ボタンより目立たせない（デザイン定義書 §5 SCR-01） -->
           <button
@@ -287,7 +324,7 @@ const warpBackground = computed(() => (isTop.value
   height: 56px;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   padding: 0 12px 0 16px;
   box-sizing: border-box;
   z-index: 12;
@@ -320,6 +357,13 @@ const warpBackground = computed(() => (isTop.value
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
   transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.home-link {
+  justify-content: center;
+  width: 44px;
+  padding: 0;
+  pointer-events: auto;
 }
 
 .new:hover {

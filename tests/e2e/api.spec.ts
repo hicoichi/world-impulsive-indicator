@@ -57,7 +57,7 @@ async function stubApi(page: Page) {
 
 test('API の集計数を表示し、投票を送る（地域は送らない）', async ({ page }) => {
   const votes = await stubApi(page)
-  await page.goto('./')
+  await page.goto('./#/earth')
   const panel = page.locator('.panel:not([data-clone])[aria-hidden="false"]')
   await expect(panel.locator('.count')).toHaveText('41')
   await panel.getByRole('button', { name: '一揆したい に投票する' }).click()
@@ -74,7 +74,7 @@ test.describe('位置情報を使う場合', () => {
 
   test('地方のコードだけを付けて投票を送る（緯度経度は送らない）', async ({ page }) => {
     const votes = await stubApi(page)
-    await page.goto('./')
+    await page.goto('./#/earth')
     await page.getByRole('button', { name: '現在地の地方を反映する' }).click()
     await expect(page.getByRole('button', { name: '現在地の地方を反映する' })).toHaveText('JAPAN · KYUSHU')
     const panel = page.locator('.panel:not([data-clone])[aria-hidden="false"]')
@@ -92,7 +92,7 @@ test.describe('街ページ', () => {
 
   test('作成を送り、?page= の集計を表示し、page を付けて送る。位置情報を使っていても地方は送らない', async ({ page }) => {
     const votes = await stubApi(page)
-    await page.goto('./')
+    await page.goto('./#/earth')
     // オリジナル版で位置情報を使う設定にしてから、街ページを作る
     await page.getByRole('button', { name: '現在地の地方を反映する' }).click()
     await expect(page.getByRole('button', { name: '現在地の地方を反映する' })).toHaveText('JAPAN · CHUBU')

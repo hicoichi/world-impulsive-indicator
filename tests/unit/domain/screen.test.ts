@@ -4,6 +4,7 @@ import { hashOfScreen, pageUrl, screenOfHash } from '../../../app/domain/screen'
 describe('画面とハッシュ', () => {
   test.each([
     ['', { name: 'top' }],
+    ['#/earth', { name: 'earth' }],
     ['#', { name: 'top' }],
     ['#/p/abcdefgh', { name: 'page', id: 'abcdefgh' }],
     ['#/p/abcdefgh/', { name: 'page', id: 'abcdefgh' }],
@@ -13,7 +14,8 @@ describe('画面とハッシュ', () => {
     expect(screenOfHash(hash)).toEqual(expected)
   })
 
-  test('街ページだけが URL に残る（作成画面は残さない）', () => {
+  test('地球と街ページは URL に残る（作成画面は残さない）', () => {
+    expect(hashOfScreen({ name: 'earth' })).toBe('#/earth')
     expect(hashOfScreen({ name: 'page', id: 'abcdefgh' })).toBe('#/p/abcdefgh')
     expect(hashOfScreen({ name: 'create' })).toBe('')
     expect(hashOfScreen({ name: 'top' })).toBe('')

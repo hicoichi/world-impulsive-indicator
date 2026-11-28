@@ -19,7 +19,7 @@ async function expectActive(page: Page, name: string) {
 test.skip(!!process.env.E2E_API_BASE_URL, 'API 接続版のビルドでは api.spec.ts だけを動かす')
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('./')
+  await page.goto('./#/earth')
   await expectActive(page, NAMES[0]!)
 })
 

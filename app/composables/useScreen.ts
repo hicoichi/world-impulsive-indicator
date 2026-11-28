@@ -1,4 +1,4 @@
-// いまの画面（トップ・作成・街ページ）。URL のハッシュと同期する（app/domain/screen.ts）。
+// いまの画面（トップ・地球・作成・街ページ）。URL のハッシュと同期する（app/domain/screen.ts）。
 // 履歴は増やさずにハッシュを書き換える（モックどおり。戻る操作は画面内のボタンで行う）
 
 import { onBeforeUnmount, onMounted, readonly, ref } from 'vue'
@@ -33,7 +33,7 @@ export function useScreen() {
     visit.value++
   }
 
-  // 共有 URL で開いたときは、その街ページから始める
+  // URL から最初に表示する画面を決める
   onMounted(() => {
     screen.value = screenOfHash(location.hash)
     window.addEventListener('hashchange', onHashChange)

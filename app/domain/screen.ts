@@ -1,12 +1,10 @@
-// 画面の切替（MVP USM §4：SCR-01 トップ・SCR-02 作成・SCR-03 街ページ）と、URL のハッシュとの対応。
-// ページ遷移・リロードはしない。街ページだけは URL（#/p/<ページ ID>）で直接開ける（US-08）
-
-export type Screen = { name: 'top' } | { name: 'create' } | { name: 'page', id: string }
+export type Screen = { name: 'top' } | { name: 'earth' } | { name: 'create' } | { name: 'page', id: string }
 
 const PAGE_HASH = /^#\/p\/([^/?#]+)\/?$/
 
 /** ハッシュから画面を決める。街ページの ID の形式はここでは確かめない（ないページは画面で「見つからない」にする） */
 export function screenOfHash(hash: string): Screen {
+  if (hash === '#/earth') return { name: 'earth' }
   const match = PAGE_HASH.exec(hash)
   const raw = match?.[1]
   if (!raw) return { name: 'top' }
@@ -20,6 +18,7 @@ export function screenOfHash(hash: string): Screen {
 
 /** 画面のハッシュ。作成画面は URL に残さない（モックどおり） */
 export function hashOfScreen(screen: Screen): string {
+  if (screen.name === 'earth') return '#/earth'
   return screen.name === 'page' ? `#/p/${encodeURIComponent(screen.id)}` : ''
 }
 

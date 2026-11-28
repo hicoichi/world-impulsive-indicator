@@ -35,7 +35,7 @@ async function settled(page: Page, screen: string) {
 }
 
 async function toCreate(page: Page) {
-  await page.getByRole('button', { name: '新しいページを作る' }).click()
+  await page.getByRole('button', { name: '街のページを作る' }).click()
   await settled(page, 'create')
   await expect(page.getByRole('heading', { name: '新しいページを作る' })).toBeVisible()
 }
@@ -56,10 +56,37 @@ async function createPage(page: Page, name: string, options: { town?: string, ra
 
 test.beforeEach(async ({ page }) => {
   await page.goto('./')
-  await expectActive(page, '一揆したい')
 })
 
-test.describe('SCR-01 トップ', () => {
+test('トップに確定した文言と2つの導線が表示され、地球から戻れる', async ({ page }) => {
+  await expect(page.getByText('WORLD IMPULSIVE INDICATOR', { exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1 }).locator('span')).toHaveText([
+    '応援したいものがある',
+    '変わってほしいものがある',
+  ])
+  await expect(page.getByText('作品や街など関心のあるものに気持ちを向けるページを作ろう。', { exact: true })).toBeVisible()
+  await expect(page.getByText('現在は街のページ作成に対応しています', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '街のページを作る' })).toBeInViewport({ ratio: 1 })
+  const earth = page.getByRole('button', { name: '地球の衝動を体験する' })
+  await expect(earth).toBeInViewport({ ratio: 1 })
+  await expect(page.getByRole('button', { name: /に投票する/ })).toHaveCount(0)
+  await earth.click()
+  await settled(page, 'earth')
+  await expectActive(page, '一揆したい')
+  await page.getByRole('button', { name: 'トップへ戻る' }).click()
+  await settled(page, 'top')
+  await expect(earth).toBeVisible()
+})
+
+async function toEarth(page: Page) {
+  await page.getByRole('button', { name: '地球の衝動を体験する' }).click()
+  await settled(page, 'earth')
+}
+
+test.describe('地球の画面', () => {
+  test.beforeEach(async ({ page }) => {
+    await toEarth(page)
+  })
   test('函南町版への切替はなく、ページ作成の入口がある', async ({ page }) => {
     await expect(page.getByRole('button', { name: /函南町/ })).toHaveCount(0)
     await expect(page.getByRole('button', { name: '新しいページを作る' })).toBeVisible()
@@ -107,7 +134,7 @@ test.describe('SCR-02 ページ作成', () => {
     await toCreate(page)
     await page.getByRole('button', { name: 'トップへ戻る' }).click()
     await settled(page, 'top')
-    await expectActive(page, '一揆したい')
+    await expect(page.getByRole('button', { name: '街のページを作る' })).toBeVisible()
   })
 
   test('プレビューとサムネイルが描かれ、エラーが出ない', async ({ page }) => {
@@ -180,8 +207,11 @@ test.describe('SCR-03 感情表明ページ', () => {
   })
 
   test('投票は +1 され、同じ名前の別のページ・オリジナル版の集計と混ざらない', async ({ page }) => {
+    await toEarth(page)
     await expect(activePanel(page).locator('.count')).not.toHaveText('—')
     const world = await count(page)
+    await page.getByRole('button', { name: 'トップへ戻る' }).click()
+    await settled(page, 'top')
     await createPage(page, '渋谷区')
     await activePanel(page).getByRole('button', { name: '骨を埋めたい に投票する' }).evaluate((el) => {
       for (let i = 0; i < 3; i++) (el as HTMLButtonElement).click()
@@ -193,7 +223,7 @@ test.describe('SCR-03 感情表明ページ', () => {
     await expect(activePanel(page).locator('.count')).toHaveText('0')
     await page.getByRole('button', { name: 'トップページへ戻る' }).click()
     await settled(page, 'top')
-    await expectActive(page, '一揆したい')
+    await toEarth(page)
     await expect.poll(() => count(page)).toBe(world)
   })
 
@@ -222,7 +252,7 @@ test.describe('SCR-03 感情表明ページ', () => {
     expect(page.url()).not.toContain('#/p/')
   })
 
-  test('トップの「最近のページ」から、作ったページ・開いたページへ戻れる。消せる', async ({ page }) => {
+  test('地球の画面の「最近のページ」から、作ったページ・開いたページへ戻れる。消せる', async ({ page }) => {
     await expect(page.getByRole('button', { name: /最近のページ/ })).toHaveCount(0)
     const first = await createPage(page, '札幌市')
     await page.getByRole('button', { name: 'トップページへ戻る' }).click()
@@ -230,6 +260,7 @@ test.describe('SCR-03 感情表明ページ', () => {
     await createPage(page, '横浜市', { town: '街タイプC' })
     await page.getByRole('button', { name: 'トップページへ戻る' }).click()
     await settled(page, 'top')
+    await toEarth(page)
     await page.getByRole('button', { name: /最近のページ/ }).click()
     const dialog = page.getByRole('dialog', { name: 'この端末で開いたページ' })
     await expect(dialog.locator('.name')).toHaveText(['横浜市', '札幌市'])
@@ -243,6 +274,7 @@ test.describe('SCR-03 感情表明ページ', () => {
     expect(page.url()).toContain(`#/p/${first}`)
     await page.getByRole('button', { name: 'トップページへ戻る' }).click()
     await settled(page, 'top')
+    await toEarth(page)
     await page.getByRole('button', { name: /最近のページ/ }).click()
     await dialog.getByRole('button', { name: '横浜市 を履歴から消す' }).click()
     await expect(dialog.locator('.name')).toHaveText(['札幌市'])
@@ -252,10 +284,11 @@ test.describe('SCR-03 感情表明ページ', () => {
     await createPage(page, '渋谷区')
     await page.getByRole('button', { name: 'トップページへ戻る' }).click()
     await settled(page, 'top')
+    await toEarth(page)
     const entry = (await page.getByRole('button', { name: /最近のページ/ }).boundingBox())!
     const viewport = page.viewportSize()!
     expect(entry.x + entry.width).toBeLessThanOrEqual(viewport.width)
-    for (const name of ['新しいページを作る', '設定']) {
+    for (const name of ['トップへ戻る', '新しいページを作る', '設定']) {
       const other = (await page.getByRole('button', { name, exact: true }).boundingBox())!
       const overlap = entry.x < other.x + other.width && other.x < entry.x + entry.width && entry.y < other.y + other.height && other.y < entry.y + entry.height
       expect(overlap).toBe(false)
@@ -268,7 +301,7 @@ test.describe('SCR-03 感情表明ページ', () => {
     await expect(page.getByRole('heading', { name: 'このページは見つかりません' })).toBeVisible()
     await page.getByRole('button', { name: 'トップへ戻る' }).click()
     await settled(page, 'top')
-    await expectActive(page, '一揆したい')
+    await expect(page.getByRole('button', { name: '街のページを作る' })).toBeVisible()
   })
 
   test('レア演出 OFF のページでも投票でき、レアの演出（揺れ）は起きない', async ({ page }) => {

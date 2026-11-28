@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// トップの「最近のページ」：この端末で作った・開いた街ページへ戻る入口（docs/frontend-plan.md §6.6）。
+// 地球の画面の「最近のページ」：この端末で作った・開いた街ページへ戻る入口（docs/frontend-plan.md §6.6）。
 // 端末の中だけの履歴で、ほかの人には見えない。サービス内の一覧・検索ではない（MVP USM §7）。
 // 見た目は共有シート（ShareSheet.vue）と同じ系統。履歴がないときは入口を出さない
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -299,11 +299,11 @@ p {
   outline-offset: 2px;
 }
 
-/* PC：ヘッダーの行の左（空いている）に置き、シートもその下に出す */
+/* PC：トップへ戻るボタンの右に並べ、シートはヘッダーの下に出す */
 @media (min-width: 900px) and (min-height: 520px) {
   .entry {
     top: 12px;
-    left: 28px;
+    left: 82px;
     height: 40px;
   }
 
