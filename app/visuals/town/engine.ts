@@ -253,9 +253,10 @@ export function createTownEngine(options: TownEngineOptions): SceneEngine {
           for (let i = 0; i < n; i++) embers.push({ p: [from[0] + rnd(-0.12, 0.12), from[1] + rnd(0, 0.05), from[2] + rnd(-0.12, 0.12)], v: [rnd(-0.25, 0.25), rnd(0.4, 1.1), rnd(-0.25, 0.25)], age: 0, life: rnd(1.5, 3), big: true })
           trimEmbers()
         },
-        onFlare() {
-          flare = 1
+        growRoots(from, n, delay) {
+          growRoots(from, n, delay)
         },
+        weak,
       })
     : null
 

@@ -1,15 +1,16 @@
 // 街ページのレア演出（作成時にレア演出 ON にしたページだけ。MVP USM US-04）。
 // 形・動き・値は UI モック（docs/MVP_SP版_画面遷移あり/KnScene.dc.html の rareStart・rareDyn・rareDraw）のもの。
+// 骨を埋めたいは調整版のモック（docs/街_レア演出調整/KnScene.dc.html、2026-11-28）。
 //
-// - 骨を埋めたい：金色の花火が次々に上がり、街全体を金色のドームが包む
+// - 骨を埋めたい：街の中心から光の大樹が伸び、根が台座全体に広がる。枝先の葉の光が、街へ金色の粒として降る
 // - 一揆したい：街の中から巨大な旗が立ち上がる（火の粉が舞う）
 // - 荷物をまとめたい：飛行機が街から離陸する（ときどきロケットが打ち上がる）
 //
 // 地球（街）の形は変えない。舞台の上に一時的なものを足すだけ（CLAUDE.md「ビジュアルと演出の原則」）
 
 import type { TownImpulseKey } from '#shared/domain/page'
-import { clamp, easeOut, pick, rnd, TAU, type RGB, type Vec3 } from '../math'
-import { avg, BASE_Y, cross3, nrm, sub3, transform, type Builder, type FaceOptions, type Transform } from './geometry'
+import { clamp, easeOut, rnd, TAU, type RGB, type Vec3 } from '../math'
+import { avg, cross3, nrm, sub3, transform, type Builder, type FaceOptions, type Transform } from './geometry'
 import type { DrawKit, TownScene } from './scene'
 
 /** 荷物をまとめたいのレアで、飛行機の代わりにロケットが上がる確率 */
@@ -18,11 +19,36 @@ export const ROCKET_RATE = 0.3
 /** 同時に走るレア演出の上限。連打しても重くならないよう、古いものから間引く */
 const MAX_RARE = 4
 
-interface Burst {
+/** 光の大樹の長さ（秒） */
+const TREE_SECONDS = 12
+
+/** 光の大樹の枝分かれの深さ（根元が 0） */
+const TREE_DEPTH = 4
+
+/** 枝先1つあたりの葉の光の数（UI モックの値）。低性能の端末では半分にする */
+const LEAVES_PER_TIP = 55
+
+/** 枝の太さ（深さごと。画面の大きさに合わせて掛ける） */
+const BRANCH_WIDTHS = [7, 4.6, 3, 1.9, 1.3] as const
+
+/** 光の大樹の枝（d は根元からの深さ。t0〜t1 の間に伸びる） */
+interface Branch {
+  a: Vec3
+  b: Vec3
+  d: number
   t0: number
-  at: Vec3
-  col: RGB
-  parts: Vec3[] | null
+  t1: number
+}
+
+/** 枝先の葉の光。t に灯り、drop から地面へ落ちる */
+interface Leaf {
+  p: Vec3
+  t: number
+  drop: number
+  vx: number
+  vz: number
+  ph: number
+  sz: number
 }
 
 interface Trail {
@@ -38,7 +64,7 @@ interface Smoke {
 }
 
 type RareEffect
-  = | { kind: 'gold', t: number, dur: number, bursts: Burst[] }
+  = | { kind: 'tree', t: number, dur: number, at: Vec3, branches: Branch[], leaves: Leaf[] }
     | { kind: 'flag', t: number, dur: number, at: Vec3 }
     | { kind: 'plane', t: number, dur: number, at: Vec3, dir: Vec3, trail: Trail[], pos: Vec3 | null }
     | { kind: 'rocket', t: number, dur: number, at: Vec3, smoke: Smoke[], pos: Vec3 | null }
@@ -57,8 +83,10 @@ export interface RareOptions {
   impulse: TownImpulseKey
   /** 旗が立つときの火の粉を足す */
   addEmbers(from: Vec3, n: number): void
-  /** 花火が開いた瞬間に画面を明るくする */
-  onFlare(): void
+  /** 骨を埋めたいの根を伸ばす（常時の演出と同じ根。伸びた根はその後も光り続ける） */
+  growRoots(from: Vec3, n: number, delay: number): void
+  /** 低性能の端末（葉の光を減らす） */
+  weak: boolean
 }
 
 /** 局所の向き（fw＝機首、up）を持つ変換 */
@@ -67,8 +95,6 @@ function frameTransform(o: Vec3, fw: Vec3, up: Vec3): Transform {
   const u2 = cross3(fw, rt)
   return (x, y, z) => [o[0] + fw[0] * x + u2[0] * y + rt[0] * z, o[1] + fw[1] * x + u2[1] * y + rt[1] * z, o[2] + fw[2] * x + u2[2] * y + rt[2] * z]
 }
-
-const rgba = (c: RGB, a: number): string => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a.toFixed(3)})`
 
 export function createRareEffects(options: RareOptions): RareEffects {
   const { scene, impulse } = options
@@ -79,14 +105,61 @@ export function createRareEffects(options: RareOptions): RareEffects {
     if (effects.length > MAX_RARE) effects.splice(0, effects.length - MAX_RARE)
   }
 
+  /** 骨を埋めたい：街の中心から光の大樹を伸ばし、根を台座全体へ広げる */
+  function startTree(): void {
+    const at: Vec3 = [0, scene.heightAt(0, 0), 0]
+    const branches: Branch[] = []
+    const tips: { p: Vec3, t: number }[] = []
+    const grow = (a: Vec3, dir: Vec3, len: number, depth: number, t0: number): void => {
+      const b: Vec3 = [a[0] + dir[0] * len, a[1] + dir[1] * len, a[2] + dir[2] * len]
+      const dur = 0.5 + len * 0.9
+      branches.push({ a, b, d: depth, t0, t1: t0 + dur })
+      if (depth >= TREE_DEPTH) {
+        tips.push({ p: b, t: t0 + dur })
+        return
+      }
+      const n = depth === 0 ? 4 : (Math.random() < 0.5 ? 2 : 3)
+      const base = rnd(0, TAU)
+      for (let k = 0; k < n; k++) {
+        const az = base + k / n * TAU + rnd(-0.4, 0.4)
+        const up = depth === 0 ? rnd(0.5, 0.68) : depth === 1 ? rnd(0.3, 0.6) : rnd(0.05, 0.4)
+        const hz = Math.sqrt(1 - up * up)
+        const nd = nrm([dir[0] * 0.35 + Math.cos(az) * hz, dir[1] * 0.35 + up, dir[2] * 0.35 + Math.sin(az) * hz])
+        grow(b, nd, len * rnd(0.66, 0.8), depth + 1, t0 + dur * 0.85)
+      }
+    }
+    grow(at, [0, 1, 0], 0.58, 0, 0.4)
+    const perTip = options.weak ? Math.round(LEAVES_PER_TIP / 2) : LEAVES_PER_TIP
+    const leaves: Leaf[] = []
+    for (const tip of tips) {
+      for (let k = 0; k < perTip; k++) {
+        const r = 0.24 * Math.cbrt(Math.random())
+        const th = rnd(0, TAU)
+        const ph = Math.acos(rnd(-1, 1))
+        leaves.push({
+          p: [tip.p[0] + r * Math.sin(ph) * Math.cos(th), tip.p[1] + r * Math.cos(ph) * 0.55 + 0.03, tip.p[2] + r * Math.sin(ph) * Math.sin(th)],
+          t: tip.t + rnd(0, 1.4),
+          drop: rnd(6.2, 8),
+          vx: rnd(-0.05, 0.05),
+          vz: rnd(-0.05, 0.05),
+          ph: rnd(0, TAU),
+          sz: rnd(0.7, 1.4),
+        })
+      }
+    }
+    // 光の大樹は同時に1本まで（葉の光が多いので、重ならないよう新しい木に入れ替える）
+    for (let i = effects.length - 1; i >= 0; i--) if (effects[i]?.kind === 'tree') effects.splice(i, 1)
+    push({ kind: 'tree', t: 0, dur: TREE_SECONDS, at, branches, leaves })
+    // 根が台座全体へ走り、その後も光り続ける
+    for (let k = 0; k < 7; k++) options.growRoots([at[0], at[1] + 0.006, at[2]], 22 + Math.floor(Math.random() * 8), k * 0.08)
+  }
+
   function start(): void {
     if (impulse === 'settle') {
-      const bursts: Burst[] = []
-      const colors: RGB[] = [[255, 214, 120], [255, 240, 190], [255, 170, 80]]
-      for (let k = 0; k < 7; k++) bursts.push({ t0: k * 0.45 + rnd(0, 0.2), at: [rnd(-0.8, 0.8), rnd(0.95, 1.45), rnd(-0.8, 0.8)], col: pick(colors), parts: null })
-      push({ kind: 'gold', t: 0, dur: 6.5, bursts })
+      startTree()
+      return
     }
-    else if (impulse === 'ikki') {
+    if (impulse === 'ikki') {
       const fa = scene.flagAt
       push({ kind: 'flag', t: 0, dur: 6.5, at: [fa[0], fa[1], fa[2]] })
       options.addEmbers(fa, 160)
@@ -224,86 +297,63 @@ export function createRareEffects(options: RareOptions): RareEffects {
     }
   }
 
-  function drawGold(kit: DrawKit, e: Extract<RareEffect, { kind: 'gold' }>): void {
+  function drawTree(kit: DrawKit, e: Extract<RareEffect, { kind: 'tree' }>): void {
     const { ctx, P, cam } = kit
-    // 街を包む金色のドーム
-    const dk = Math.sin(clamp(e.t / e.dur, 0, 1) * Math.PI)
+    // 終わりの数秒で幹と枝が消えていく（葉の光は街に降り積もってから消える）
+    const out = clamp((e.t - 8) / 3.4, 0, 1)
+    const lw = Math.max(0.6, cam.k / 520)
     ctx.globalCompositeOperation = 'lighter'
-    ctx.strokeStyle = 'rgba(255,214,120,1)'
-    ctx.lineWidth = 1.2
-    for (let ring = 1; ring <= 5; ring++) {
-      const bb = ring / 6 * Math.PI / 2
-      const rr = 1.55 * Math.cos(bb)
-      const yy = BASE_Y + 1.55 * Math.sin(bb) * 0.8
-      ctx.globalAlpha = 0.35 * dk
-      ctx.beginPath()
-      for (let j = 0; j <= 48; j++) {
-        const a = j / 48 * TAU
-        const q = P([Math.cos(a) * rr, yy, Math.sin(a) * rr])
-        if (j) ctx.lineTo(q.x, q.y)
-        else ctx.moveTo(q.x, q.y)
-      }
-      ctx.stroke()
-    }
-    for (let m = 0; m < 12; m++) {
-      const a = m / 12 * TAU + kit.T * 0.1
-      ctx.globalAlpha = 0.28 * dk
-      ctx.beginPath()
-      for (let j = 0; j <= 16; j++) {
-        const bb = j / 16 * Math.PI / 2
-        const q = P([Math.cos(a) * 1.55 * Math.cos(bb), BASE_Y + 1.55 * Math.sin(bb) * 0.8, Math.sin(a) * 1.55 * Math.cos(bb)])
-        if (j) ctx.lineTo(q.x, q.y)
-        else ctx.moveTo(q.x, q.y)
-      }
-      ctx.stroke()
-    }
-    const cc = P([0, 0.2, 0])
-    kit.glow(kit.sprite([255, 200, 100], true), cc.x, cc.y, cam.k * 1.9, 0.5 * dk)
-    // 金色の花火：地上から光が上がり、開いて垂れる
-    const head = kit.sprite([255, 236, 170])
-    const white = kit.sprite([225, 240, 255])
-    for (const b of e.bursts) {
-      const lt = e.t - b.t0
-      if (lt < 0) continue
-      const g: Vec3 = [b.at[0], scene.heightAt(b.at[0], b.at[2]), b.at[2]]
-      if (lt < 0.6) {
-        const u = easeOut(lt / 0.6)
-        const p = P([g[0], g[1] + (b.at[1] - g[1]) * u, g[2]])
-        kit.glow(head, p.x, p.y, 4, 0.9)
-        continue
-      }
-      if (!b.parts) {
-        b.parts = []
-        for (let k = 0; k < 110; k++) {
-          const th = Math.acos(rnd(-1, 1))
-          const ph = rnd(0, TAU)
-          const sp = rnd(0.35, 0.55)
-          b.parts.push([Math.sin(th) * Math.cos(ph) * sp, Math.cos(th) * sp, Math.sin(th) * Math.sin(ph) * sp])
-        }
-        options.onFlare()
-      }
-      const bt = lt - 0.6
-      const life = 2.2
-      if (bt > life) continue
-      const kk = bt / life
-      const spr = kit.sprite(b.col)
-      const drag = (1 - Math.exp(-bt * 2.2)) / 2.2
-      for (const v of b.parts) {
-        const p = P([b.at[0] + v[0] * drag, b.at[1] + v[1] * drag - 0.18 * bt * bt, b.at[2] + v[2] * drag])
-        const p0 = P([b.at[0] + v[0] * drag * 0.8, b.at[1] + v[1] * drag * 0.8 - 0.18 * bt * bt * 0.8, b.at[2] + v[2] * drag * 0.8])
-        ctx.globalAlpha = (1 - kk) * 0.7
-        ctx.strokeStyle = rgba(b.col, 1)
-        ctx.lineWidth = 1.3
+    ctx.lineCap = 'round'
+    // 木が立つところから湧く暖かい光
+    const bp = P(e.at)
+    kit.glow(kit.sprite([255, 196, 100], true), bp.x, bp.y, cam.k * 0.7, 0.45 * Math.min(1, e.t / 1.2) * (1 - out))
+    const tipGlow = kit.sprite([255, 236, 170])
+    for (const g of e.branches) {
+      const k = clamp((e.t - g.t0) / (g.t1 - g.t0), 0, 1)
+      if (k <= 0) continue
+      const a = P(g.a)
+      const bb = P([g.a[0] + (g.b[0] - g.a[0]) * k, g.a[1] + (g.b[1] - g.a[1]) * k, g.a[2] + (g.b[2] - g.a[2]) * k])
+      const w = (BRANCH_WIDTHS[g.d] ?? 1.3) * lw
+      const pulse = kit.motion ? 0.8 + 0.2 * Math.sin(kit.T * 2.2 - g.d * 0.9) : 0.9
+      // 外側の光・枝・芯の3重の線
+      const strokes: [number, string, number][] = [
+        [0.28 * (1 - out) * pulse, 'rgba(255,170,60,1)', w * 3.2],
+        [0.85 * (1 - out) * pulse, 'rgba(255,214,130,1)', w],
+        [0.7 * (1 - out), 'rgba(255,248,225,1)', Math.max(0.6, w * 0.35)],
+      ]
+      for (const [alpha, color, width] of strokes) {
+        ctx.globalAlpha = alpha
+        ctx.strokeStyle = color
+        ctx.lineWidth = width
         ctx.beginPath()
-        ctx.moveTo(p0.x, p0.y)
-        ctx.lineTo(p.x, p.y)
+        ctx.moveTo(a.x, a.y)
+        ctx.lineTo(bb.x, bb.y)
         ctx.stroke()
-        kit.glow(spr, p.x, p.y, 3.4, (1 - kk) * (0.7 + 0.3 * Math.sin(kit.T * 30 + v[0] * 50)))
       }
-      if (bt < 0.3) {
-        const p = P(b.at)
-        kit.glow(white, p.x, p.y, 0.4 * p.s, (0.3 - bt) * 2)
+      if (k < 1) kit.glow(tipGlow, bb.x, bb.y, 5 * lw, 0.9)
+    }
+    ctx.lineCap = 'butt'
+    // 樹冠：葉の光が灯り、やがて金色の粒として街へ降る
+    const leafGold = kit.sprite([255, 214, 120])
+    const leafWhite = kit.sprite([255, 244, 210])
+    for (const q of e.leaves) {
+      const lt = e.t - q.t
+      if (lt <= 0) continue
+      let p3 = q.p
+      let a = Math.min(1, lt / 0.5)
+      if (e.t > q.drop) {
+        const ft = e.t - q.drop
+        const gy = scene.heightAt(q.p[0] + q.vx * ft, q.p[2] + q.vz * ft) + 0.01
+        const y = Math.max(gy, q.p[1] - 0.16 * ft - 0.05 * ft * ft)
+        p3 = [q.p[0] + q.vx * ft + 0.02 * Math.sin(ft * 2.4 + q.ph), y, q.p[2] + q.vz * ft + 0.02 * Math.cos(ft * 2 + q.ph)]
+        // 地面に着いたら少しずつ消える
+        if (y <= gy) a *= clamp(1 - (e.t - q.drop - (q.p[1] - gy) / 0.25) / 1.6, 0, 1)
       }
+      a *= Math.min(1, (e.dur - e.t) / 1.2)
+      if (a < 0.02) continue
+      const pp = P(p3)
+      const tw = 0.65 + 0.35 * Math.sin(kit.T * 3 + q.ph)
+      kit.glow(tw > 0.9 ? leafWhite : leafGold, pp.x, pp.y, 4.6 * q.sz * lw, a * (0.55 + 0.45 * tw))
     }
   }
 
@@ -318,7 +368,7 @@ export function createRareEffects(options: RareOptions): RareEffects {
         continue
       }
       const fade = Math.min(1, (e.dur - e.t) / 0.8)
-      if (e.kind === 'gold') drawGold(kit, e)
+      if (e.kind === 'tree') drawTree(kit, e)
       else if (e.kind === 'flag') {
         const fa = P(e.at)
         if (e.t < 1.3) kit.glow(kit.sprite([255, 120, 60], true), fa.x, fa.y, cam.k * 0.9, (1.3 - e.t) * 0.6)
