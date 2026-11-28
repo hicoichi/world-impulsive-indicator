@@ -39,7 +39,8 @@ paths:
 |---|---|
 | `infra/bin/infra.ts` | CDK アプリの入口。ステージの決定、タグ付け、スタックの生成だけを行う |
 | `infra/lib/` | スタックと設定。1ファイル1クラス、ファイル名は kebab-case |
-| `infra/lambda/world-api/` | Lambda（1関数）。ルーティング（`app.ts`）、集計・投票（`vote-service.ts`）、DynamoDB（`dynamo-vote-store.ts`）、トークン（`session-token.ts`）、5分枠（`buckets.ts`） |
+| `infra/lambda/world-api/` | Lambda（1関数）。ルーティング（`app.ts`）、集計・投票（`vote-service.ts`）、街ページ（`page-service.ts`）、DynamoDB（`dynamo-vote-store.ts`・`dynamo-page-store.ts`）、トークン（`session-token.ts`）、5分枠（`buckets.ts`） |
+| `infra/scripts/` | 運営の手作業（不適切な街ページの停止 `suspend-page.ts`）。AWS を変えるので実行のたびに承認を得る |
 | `infra/test/` | CDK・Lambda・`shared/domain` のテスト |
 | `shared/domain/` | 画面と Lambda で共有する純粋なロジック（衝動、上限・ウィンドウ、寄与度、地域）。Nuxt 4 の `shared/` ディレクトリの規約に合わせて置く |
 
@@ -159,6 +160,12 @@ paths:
 ### 実装上の注意
 
 - IAM の説明文（ロールの `description` など）は ASCII などに限られ、日本語を使うとデプロイ時の検証でエラーになる。英語で書く。
+
+## 街ページの運営（MVP USM §6-5、docs/world-api-design.md §9）
+
+- 不適切なページは `npx tsx scripts/suspend-page.ts <テーブル名> <ページ ID>` で止める（`--restore` で戻す）。項目・集計は消さない。キャッシュ（60秒）が切れると「見つからない」になる。
+- テーブル名は `aws cloudformation describe-stack-resources --stack-name ImpulsiveWorldBackend-<stage>` の `VotesTable` で調べる。
+- ページ名は利用者が入力した文字列。ログに残さない（他の本文と同じ）。
 
 ## 未確定事項
 
