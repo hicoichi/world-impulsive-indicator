@@ -1,7 +1,7 @@
 // World API のバックエンド。姉妹アプリの既存スタック（ImpulsiveMomentumBackend-<stage>）とは何も共有しない
 //
 // GitHub Pages（画面） → CloudFront → API Gateway（HTTP API） → Lambda → DynamoDB
-//                          GET /v1/state だけ数秒キャッシュする
+//                          GET /v1/state を数秒、GET /v1/pages/{id} を1分キャッシュする
 
 import * as path from 'node:path'
 import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2'
@@ -18,6 +18,8 @@ import type { Construct } from 'constructs'
 import {
   allowedOrigins,
   DEFAULT_THROTTLE,
+  PAGE_CACHE_SECONDS,
+  PAGE_PATH,
   ROUTE_THROTTLES,
   signingKeyParameterName,
   STATE_CACHE_SECONDS,
@@ -45,7 +47,7 @@ export class WorldBackendStack extends cdk.Stack {
     this.stage = props.stage
     const isProd = props.stage === 'prod'
 
-    // 集計の5分枠とセッションの投票記録。どちらも TTL で自動的に消える
+    // 集計の5分枠とセッションの投票記録（TTL で自動的に消える）、街ページ（消えない）
     const table = new dynamodb.TableV2(this, 'VotesTable', {
       partitionKey: { name: 'pk', type: dynamodb.AttributeType.STRING },
       sortKey: { name: 'sk', type: dynamodb.AttributeType.STRING },
@@ -92,8 +94,8 @@ export class WorldBackendStack extends cdk.Stack {
       },
     })
 
-    // 必要な操作だけを許可する（TransactWriteItems は Put と Update の権限で動く）
-    table.grant(fn, 'dynamodb:Query', 'dynamodb:PutItem', 'dynamodb:UpdateItem')
+    // 必要な操作だけを許可する（TransactWriteItems は Put と Update の権限で動く）。GetItem は街ページの読み取り
+    table.grant(fn, 'dynamodb:Query', 'dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem')
     signingKey.grantRead(fn)
 
     const api = new apigwv2.HttpApi(this, 'HttpApi', {
@@ -141,7 +143,20 @@ export class WorldBackendStack extends cdk.Stack {
       // CORS の応答は Origin ヘッダーで変わるため、キャッシュを分ける
       headerBehavior: cloudfront.CacheHeaderBehavior.allowList('Origin'),
       // 評価対象（?target=）ごとに集計が違うため、キャッシュを分ける。他のクエリはキャッシュキーに含めない（docs/world-api-design.md §8.4）
-      queryStringBehavior: cloudfront.CacheQueryStringBehavior.allowList('target'),
+      // 街ページ（?page=）も同じ（§9）
+      queryStringBehavior: cloudfront.CacheQueryStringBehavior.allowList('target', 'page'),
+      cookieBehavior: cloudfront.CacheCookieBehavior.none(),
+      enableAcceptEncodingGzip: true,
+      enableAcceptEncodingBrotli: true,
+    })
+
+    const pageCachePolicy = new cloudfront.CachePolicy(this, 'PageCachePolicy', {
+      comment: '街ページの情報を1分だけキャッシュする',
+      defaultTtl: cdk.Duration.seconds(PAGE_CACHE_SECONDS),
+      minTtl: cdk.Duration.seconds(0),
+      maxTtl: cdk.Duration.seconds(PAGE_CACHE_SECONDS),
+      headerBehavior: cloudfront.CacheHeaderBehavior.allowList('Origin'),
+      queryStringBehavior: cloudfront.CacheQueryStringBehavior.none(),
       cookieBehavior: cloudfront.CacheCookieBehavior.none(),
       enableAcceptEncodingGzip: true,
       enableAcceptEncodingBrotli: true,
@@ -166,6 +181,13 @@ export class WorldBackendStack extends cdk.Stack {
           viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.HTTPS_ONLY,
           allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD_OPTIONS,
           cachePolicy: stateCachePolicy,
+        },
+        // POST /v1/pages（作成）はこのパスに当たらず、既定の振る舞い（キャッシュしない）になる
+        [PAGE_PATH]: {
+          origin: apiOrigin,
+          viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.HTTPS_ONLY,
+          allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD_OPTIONS,
+          cachePolicy: pageCachePolicy,
         },
       },
     })

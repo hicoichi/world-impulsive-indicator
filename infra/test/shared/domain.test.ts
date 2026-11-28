@@ -2,8 +2,9 @@
 
 import { CONTRIBUTION_SCALE, contributionOf, contributionUnitsOf, unitsToContribution } from '../../../shared/domain/contribution'
 import { createImpulseRecord, IMPULSE_KEYS, isImpulseKey } from '../../../shared/domain/impulse'
+import { createPageId, isPageId, isTownType, normalizePageName, PAGE_CREATE_LIMIT, PAGE_NAME_MAX_LENGTH, pageScope, TOWN_IMPULSE_KEYS, TOWN_TYPES } from '../../../shared/domain/page'
 import { createRegionRecord, isRegionKey, REGION_BUCKETS, REGION_KEYS, UNKNOWN_REGION } from '../../../shared/domain/region'
-import { createTargetImpulseRecord, DEFAULT_TARGET, isImpulseOf, isTargetKey, KANNAMI_IMPULSE_KEYS, KANNAMI_IMPULSE_LABELS, TARGET_KEYS, TARGETS } from '../../../shared/domain/target'
+import { createScopeImpulseRecord, createTargetImpulseRecord, DEFAULT_TARGET, isImpulseOfScope, scopeDefinition, isImpulseOf, isTargetKey, KANNAMI_IMPULSE_KEYS, KANNAMI_IMPULSE_LABELS, TARGET_KEYS, TARGETS } from '../../../shared/domain/target'
 import { activeVotes, hasReachedLimit, remainingVotes, VOTE_LIMIT, VOTE_WINDOW_MS } from '../../../shared/domain/vote'
 
 describe('衝動', () => {
@@ -107,5 +108,47 @@ describe('評価対象（target）', () => {
   test('対象の衝動ごとの記録を順序どおりに作る', () => {
     expect(createTargetImpulseRecord('kannami', impulse => impulse.length)).toEqual({ ikki: 4, pack: 4, settle: 6 })
     expect(Object.keys(createTargetImpulseRecord('world', () => 0))).toEqual(['ikki', 'exodus', 'festival'])
+  })
+})
+
+describe('街ページ', () => {
+  test('衝動は 骨を埋めたい → 一揆したい → 荷物をまとめたい の順', () => {
+    expect(TOWN_IMPULSE_KEYS).toEqual(['settle', 'ikki', 'pack'])
+    expect(Object.keys(createScopeImpulseRecord(pageScope('abcdefgh'), () => 0))).toEqual(['settle', 'ikki', 'pack'])
+    expect(scopeDefinition(pageScope('abcdefgh')).usesRegion).toBe(false)
+    expect(isImpulseOfScope(pageScope('abcdefgh'), 'festival')).toBe(false)
+  })
+
+  test('固定の対象の定義は変わらない', () => {
+    expect(scopeDefinition('world')).toBe(TARGETS.world)
+    expect(scopeDefinition('kannami')).toBe(TARGETS.kannami)
+  })
+
+  test('街タイプは a〜d', () => {
+    expect(TOWN_TYPES).toEqual(['a', 'b', 'c', 'd'])
+    expect(isTownType('e')).toBe(false)
+  })
+
+  test.each([
+    ['  函南町　', { ok: true, name: '函南町' }],
+    ['', { ok: false, error: 'empty' }],
+    [' 　 ', { ok: false, error: 'empty' }],
+    [42, { ok: false, error: 'empty' }],
+    ['あ'.repeat(PAGE_NAME_MAX_LENGTH), { ok: true, name: 'あ'.repeat(PAGE_NAME_MAX_LENGTH) }],
+    ['あ'.repeat(PAGE_NAME_MAX_LENGTH + 1), { ok: false, error: 'too_long' }],
+    ['😀'.repeat(PAGE_NAME_MAX_LENGTH), { ok: true, name: '😀'.repeat(PAGE_NAME_MAX_LENGTH) }],
+    ['函南\t町', { ok: false, error: 'invalid_character' }],
+    ['函南‮町', { ok: false, error: 'invalid_character' }],
+  ])('ページ名 %j', (raw, expected) => {
+    expect(normalizePageName(raw)).toEqual(expected)
+  })
+
+  test('ページ ID は8文字で、紛らわしい字を使わない', () => {
+    expect(createPageId(() => 0)).toBe('aaaaaaaa')
+    expect(isPageId('abcdefgh')).toBe(true)
+    expect(isPageId('abcdefg')).toBe(false)
+    expect(isPageId('abcdefgl')).toBe(false)
+    expect(isPageId('ABCDEFGH')).toBe(false)
+    expect(PAGE_CREATE_LIMIT).toBe(5)
   })
 })

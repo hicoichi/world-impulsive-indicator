@@ -1,10 +1,12 @@
 // Lambda の入口。設定の読み取りと AWS クライアントの生成だけを行い、処理は app.ts に任せる
 
+import { randomInt } from 'node:crypto'
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb'
 import { GetParameterCommand, SSMClient } from '@aws-sdk/client-ssm'
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb'
 import { VOTE_WINDOW_MS } from '../../../shared/domain/vote'
 import { createApiHandler } from './app'
+import { createDynamoPageStore } from './dynamo-page-store'
 import { createDynamoVoteStore } from './dynamo-vote-store'
 
 /** HMAC-SHA256 の鍵として十分な長さ */
@@ -45,6 +47,8 @@ function loadSigningKey(): Promise<string> {
 
 export const handler = createApiHandler({
   store: createDynamoVoteStore(documentClient, tableName),
+  pages: createDynamoPageStore(documentClient, tableName),
+  randomInt: n => randomInt(n),
   now: Date.now,
   windowMs: VOTE_WINDOW_MS,
   signingKey: loadSigningKey,

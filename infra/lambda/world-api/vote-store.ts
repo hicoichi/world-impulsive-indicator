@@ -1,6 +1,6 @@
 // 票の保存先の境界。本番は DynamoDB（dynamo-vote-store.ts）、テストはメモリ上の実装を使う
 
-import type { TargetKey } from '../../../shared/domain/target'
+import type { VoteScope } from '../../../shared/domain/target'
 import type { RegionBucket } from '../../../shared/domain/region'
 import type { CastVote } from '../../../shared/domain/vote'
 
@@ -13,7 +13,7 @@ export interface SessionVotes {
 
 export interface CommitVoteInput {
   sid: string
-  target: TargetKey
+  target: VoteScope
   /** その対象の衝動のキー（検証済み） */
   impulse: string
   /** 更新後の投票記録（ウィンドウ外の票は除いたもの） */
@@ -45,9 +45,9 @@ export interface BucketTotals {
 
 export interface VoteStore {
   /** セッションの、ある対象の全衝動の投票記録 */
-  getSessionVotes(sid: string, target: TargetKey): Promise<Record<string, SessionVotes>>
+  getSessionVotes(sid: string, target: VoteScope): Promise<Record<string, SessionVotes>>
   /** セッションの記録の更新と、集計の加算を1つのトランザクションで行う */
   commitVote(input: CommitVoteInput): Promise<CommitVoteResult>
   /** 指定した枠以降の票数・寄与度の合計 */
-  sumBuckets(target: TargetKey, impulse: string, fromBucket: number): Promise<BucketTotals>
+  sumBuckets(target: VoteScope, impulse: string, fromBucket: number): Promise<BucketTotals>
 }

@@ -1,11 +1,11 @@
 // テスト用のメモリ上の VoteStore。版の一致を確かめ、DynamoDB と同じく競合を返す
 
 import { createRegionRecord, type RegionBucket } from '../../../shared/domain/region'
-import { createTargetImpulseRecord, type TargetKey } from '../../../shared/domain/target'
+import { createScopeImpulseRecord, type VoteScope } from '../../../shared/domain/target'
 import type { BucketTotals, CommitVoteInput, CommitVoteResult, SessionVotes, VoteStore } from '../../lambda/world-api/vote-store'
 
 interface Bucket {
-  target: TargetKey
+  target: VoteScope
   impulse: string
   start: number
   votes: number
@@ -22,8 +22,8 @@ export class MemoryVoteStore implements VoteStore {
   /** 次の commitVote で強制的に競合させる回数 */
   forcedConflicts = 0
 
-  async getSessionVotes(sid: string, target: TargetKey) {
-    return createTargetImpulseRecord<SessionVotes>(target, (impulse) => {
+  async getSessionVotes(sid: string, target: VoteScope) {
+    return createScopeImpulseRecord<SessionVotes>(target, (impulse) => {
       const stored = this.sessions.get(`${sid}#${target}#${impulse}`)
       return { votes: [...(stored?.votes ?? [])], version: stored?.version ?? 0 }
     })
@@ -48,7 +48,7 @@ export class MemoryVoteStore implements VoteStore {
     return 'committed'
   }
 
-  async sumBuckets(target: TargetKey, impulse: string, fromBucket: number): Promise<BucketTotals> {
+  async sumBuckets(target: VoteScope, impulse: string, fromBucket: number): Promise<BucketTotals> {
     const totals: BucketTotals = { votes: 0, contributionUnits: 0, regionUnits: createRegionRecord(() => 0) }
     for (const bucket of this.buckets.values()) {
       if (bucket.target !== target || bucket.impulse !== impulse || bucket.start < fromBucket) continue

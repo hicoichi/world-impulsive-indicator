@@ -3,7 +3,7 @@
 
 import { contributionUnitsOf, unitsToContribution } from '../../../shared/domain/contribution'
 import { createRegionRecord, type RegionBucket } from '../../../shared/domain/region'
-import { createTargetImpulseRecord, TARGETS, type TargetKey } from '../../../shared/domain/target'
+import { createScopeImpulseRecord, scopeDefinition, type VoteScope } from '../../../shared/domain/target'
 import { activeVotes, hasReachedLimit, remainingVotes, type CastVote } from '../../../shared/domain/vote'
 import type { ImpulseState } from '../../../shared/domain/worldState'
 import { bucketExpiresAt, bucketStart, firstBucketInWindow } from './buckets'
@@ -42,21 +42,21 @@ function toState(totals: BucketTotals, usesRegion: boolean): TargetImpulseState 
   return { ...state, regions: createRegionRecord(bucket => unitsToContribution(totals.regionUnits[bucket])) }
 }
 
-export async function getState(deps: VoteServiceDeps, target: TargetKey): Promise<Record<string, TargetImpulseState>> {
-  const { impulses, usesRegion } = TARGETS[target]
+export async function getState(deps: VoteServiceDeps, target: VoteScope): Promise<Record<string, TargetImpulseState>> {
+  const { impulses, usesRegion } = scopeDefinition(target)
   const from = firstBucketInWindow(deps.now(), deps.windowMs)
   const totals = await Promise.all(impulses.map(impulse => deps.store.sumBuckets(target, impulse, from)))
-  return createTargetImpulseRecord(target, (impulse) => {
+  return createScopeImpulseRecord(target, (impulse) => {
     const total = totals[impulses.indexOf(impulse)] ?? { votes: 0, contributionUnits: 0, regionUnits: createRegionRecord(() => 0) }
     return toState(total, usesRegion)
   })
 }
 
-function remainingOf(target: TargetKey, all: Record<string, SessionVotes>, now: number, windowMs: number): ImpulseCounts {
-  return createTargetImpulseRecord(target, impulse => remainingVotes(activeVotes((all[impulse] ?? EMPTY_SESSION).votes, now, windowMs).length))
+function remainingOf(target: VoteScope, all: Record<string, SessionVotes>, now: number, windowMs: number): ImpulseCounts {
+  return createScopeImpulseRecord(target, impulse => remainingVotes(activeVotes((all[impulse] ?? EMPTY_SESSION).votes, now, windowMs).length))
 }
 
-export async function getRemaining(deps: VoteServiceDeps, sid: string, target: TargetKey): Promise<ImpulseCounts> {
+export async function getRemaining(deps: VoteServiceDeps, sid: string, target: VoteScope): Promise<ImpulseCounts> {
   const all = await deps.store.getSessionVotes(sid, target)
   return remainingOf(target, all, deps.now(), deps.windowMs)
 }
@@ -74,7 +74,7 @@ function sessionExpiresAt(votes: readonly CastVote[], windowMs: number): number 
 export async function castVote(
   deps: VoteServiceDeps,
   sid: string,
-  target: TargetKey,
+  target: VoteScope,
   impulse: string,
   voteId: string,
   region: RegionBucket | null,
@@ -107,7 +107,7 @@ export async function castVote(
       // ウィンドウ内の何票目かで寄与度が決まる。古い票が外れれば、次の票の寄与度は戻る
       contributionUnits: contributionUnitsOf(votes.length),
       // 位置情報を使わない対象では、渡されても地域を保存しない
-      region: TARGETS[target].usesRegion ? region : null,
+      region: scopeDefinition(target).usesRegion ? region : null,
     })
     if (result === 'committed') {
       const updated = { ...all, [impulse]: { votes, version: current.version + 1 } }

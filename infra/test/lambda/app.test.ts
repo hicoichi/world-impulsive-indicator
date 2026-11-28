@@ -2,6 +2,7 @@ import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from '
 import { VOTE_LIMIT } from '../../../shared/domain/vote'
 import { createApiHandler, SESSION_TOKEN_HEADER, type ApiDeps } from '../../lambda/world-api/app'
 import { renewSession, verifySession } from '../../lambda/world-api/session-token'
+import { MemoryPageStore, sequenceRandom } from './memory-page-store'
 import { MemoryVoteStore } from './memory-vote-store'
 
 const KEY = 'k'.repeat(32)
@@ -10,14 +11,27 @@ const SID = 'AAAAAAAAAAAAAAAAAAAAAA'
 
 function setup() {
   const store = new MemoryVoteStore()
-  const deps: ApiDeps = { store, now: () => NOW, windowMs: 12 * 60 * 60 * 1000, signingKey: async () => KEY }
-  return { store, handler: createApiHandler(deps) }
+  const pages = new MemoryPageStore()
+  let now = NOW
+  const deps: ApiDeps = {
+    store,
+    pages,
+    now: () => now,
+    windowMs: 12 * 60 * 60 * 1000,
+    signingKey: async () => KEY,
+    randomInt: sequenceRandom([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]),
+  }
+  const advance = (ms: number) => {
+    now += ms
+  }
+  return { store, pages, handler: createApiHandler(deps), advance }
 }
 
-function event(routeKey: string, options: { token?: string, body?: unknown, query?: Record<string, string> } = {}): APIGatewayProxyEventV2 {
+function event(routeKey: string, options: { token?: string, body?: unknown, query?: Record<string, string>, path?: Record<string, string> } = {}): APIGatewayProxyEventV2 {
   return {
     routeKey,
     queryStringParameters: options.query,
+    pathParameters: options.path,
     headers: options.token ? { [SESSION_TOKEN_HEADER]: options.token } : {},
     body: options.body === undefined ? undefined : typeof options.body === 'string' ? options.body : JSON.stringify(options.body),
     isBase64Encoded: false,
@@ -211,6 +225,144 @@ describe('評価対象（target）', () => {
     const response = await handler(event('POST /v1/votes', { token, body }))
     expect(response.statusCode).toBe(400)
     expect(store.buckets.size).toBe(0)
+  })
+})
+
+describe('街ページ', () => {
+  const PAGE_BODY = { name: '  函南町  ', town: 'a', rare: true }
+
+  async function createdPage(handler: ReturnType<typeof setup>['handler'], body: unknown = PAGE_BODY) {
+    const response = await handler(event('POST /v1/pages', { token, body }))
+    return { response, body: parse(response) }
+  }
+
+  test('POST /v1/pages は名前の前後の空白を除いて作り、ID とトークンを返す', async () => {
+    const { handler } = setup()
+    const { response, body } = await createdPage(handler)
+    expect(response.statusCode).toBe(201)
+    expect(response.headers?.['cache-control']).toBe('no-store')
+    expect(body.page).toEqual({ id: expect.stringMatching(/^[a-z2-9]{8}$/), name: '函南町', town: 'a', rare: true })
+    expect(verifySession(body.token, KEY, NOW)).not.toBeNull()
+  })
+
+  test('トークンがなければ作れない', async () => {
+    const { handler } = setup()
+    expect((await handler(event('POST /v1/pages', { body: PAGE_BODY }))).statusCode).toBe(401)
+  })
+
+  test('同じ名前でも別のページになり、集計が混ざらない', async () => {
+    const { handler } = setup()
+    const first = (await createdPage(handler)).body.page as { id: string }
+    const second = (await createdPage(handler)).body.page as { id: string }
+    expect(first.id).not.toBe(second.id)
+    await handler(event('POST /v1/votes', { token, body: { page: first.id, impulse: 'settle', voteId: 'v1' } }))
+    const a = parse(await handler(event('GET /v1/state', { query: { page: first.id } })))
+    const b = parse(await handler(event('GET /v1/state', { query: { page: second.id } })))
+    expect(a).toEqual({ page: first.id, impulses: { settle: { votes: 1, momentum: 1 }, ikki: { votes: 0, momentum: 0 }, pack: { votes: 0, momentum: 0 } } })
+    expect((b.impulses as Record<string, { votes: number }>).settle?.votes).toBe(0)
+  })
+
+  test('ページの票は函南町版・オリジナル版の集計に入らない', async () => {
+    const { handler } = setup()
+    const page = (await createdPage(handler)).body.page as { id: string }
+    await handler(event('POST /v1/votes', { token, body: { page: page.id, impulse: 'ikki', voteId: 'v1' } }))
+    const kannami = parse(await handler(event('GET /v1/state', { query: { target: 'kannami' } })))
+    const world = parse(await handler(event('GET /v1/state')))
+    expect((kannami.impulses as Record<string, { votes: number }>).ikki?.votes).toBe(0)
+    expect((world.impulses as Record<string, { votes: number }>).ikki?.votes).toBe(0)
+  })
+
+  test('残り枠はページの衝動ごと', async () => {
+    const { handler } = setup()
+    const page = (await createdPage(handler)).body.page as { id: string }
+    const created = parse(await handler(event('POST /v1/sessions', { query: { page: page.id } })))
+    expect(created.remaining).toEqual({ settle: VOTE_LIMIT, ikki: VOTE_LIMIT, pack: VOTE_LIMIT })
+    await handler(event('POST /v1/votes', { token, body: { page: page.id, impulse: 'pack', voteId: 'v1' } }))
+    const me = parse(await handler(event('GET /v1/sessions/me', { token, query: { page: page.id } })))
+    expect(me.remaining).toEqual({ settle: VOTE_LIMIT, ikki: VOTE_LIMIT, pack: VOTE_LIMIT - 1 })
+  })
+
+  test('GET /v1/pages/{id} はページの情報を返し、1分キャッシュさせる', async () => {
+    const { handler } = setup()
+    const page = (await createdPage(handler, { name: '船橋市', town: 'c', rare: false })).body.page as { id: string }
+    const response = await handler(event('GET /v1/pages/{id}', { path: { id: page.id } }))
+    expect(response.statusCode).toBe(200)
+    expect(response.headers?.['cache-control']).toBe('public, max-age=60')
+    expect(parse(response)).toEqual({ page: { id: page.id, name: '船橋市', town: 'c', rare: false } })
+  })
+
+  test.each([
+    ['存在しない ID', 'zzzzzzzz'],
+    ['形式が違う ID', 'NOT-AN-ID'],
+  ])('ページがなければ 404（%s）', async (_, id) => {
+    const { handler } = setup()
+    const response = await handler(event('GET /v1/pages/{id}', { path: { id } }))
+    expect(response.statusCode).toBe(404)
+    expect(parse(response)).toEqual({ error: 'page_not_found' })
+  })
+
+  test('運営が停止したページは表示も投票も集計の取得もできない', async () => {
+    const { handler, pages, store } = setup()
+    const page = (await createdPage(handler)).body.page as { id: string }
+    const record = pages.pages.get(page.id)
+    if (record) record.status = 'suspended'
+    expect((await handler(event('GET /v1/pages/{id}', { path: { id: page.id } }))).statusCode).toBe(404)
+    expect((await handler(event('GET /v1/state', { query: { page: page.id } }))).statusCode).toBe(404)
+    expect((await handler(event('POST /v1/votes', { token, body: { page: page.id, impulse: 'ikki', voteId: 'v1' } }))).statusCode).toBe(404)
+    expect(store.buckets.size).toBe(0)
+  })
+
+  test('存在しないページへの投票は 404 で、集計しない', async () => {
+    const { handler, store } = setup()
+    const response = await handler(event('POST /v1/votes', { token, body: { page: 'zzzzzzzz', impulse: 'ikki', voteId: 'v1' } }))
+    expect(response.statusCode).toBe(404)
+    expect(store.buckets.size).toBe(0)
+  })
+
+  test('1セッションで12時間に5ページまで。時間がたてば作れる', async () => {
+    const { handler, advance } = setup()
+    for (let i = 0; i < 5; i++) expect((await createdPage(handler)).response.statusCode).toBe(201)
+    const over = await createdPage(handler)
+    expect(over.response.statusCode).toBe(429)
+    expect(over.body.error).toBe('page_limit')
+    advance(12 * 60 * 60 * 1000)
+    expect((await createdPage(handler)).response.statusCode).toBe(201)
+  })
+
+  test.each([
+    ['空の名前', { name: '', town: 'a', rare: true }, 'invalid_name:empty'],
+    ['空白だけの名前', { name: '　 ', town: 'a', rare: true }, 'invalid_name:empty'],
+    ['25文字の名前', { name: 'あ'.repeat(25), town: 'a', rare: true }, 'invalid_name:too_long'],
+    ['改行を含む名前', { name: '函南\n町', town: 'a', rare: true }, 'invalid_name:invalid_character'],
+    ['知らない街タイプ', { name: '函南町', town: 'e', rare: true }, 'invalid_request'],
+    ['レア演出が真偽値でない', { name: '函南町', town: 'a', rare: 'yes' }, 'invalid_request'],
+    ['本文が配列', [], 'invalid_request'],
+  ])('作成の入力が不正なら 400（%s）', async (_, body, code) => {
+    const { handler, pages } = setup()
+    const response = await handler(event('POST /v1/pages', { token, body }))
+    expect(response.statusCode).toBe(400)
+    expect(parse(response).error).toBe(code)
+    expect(pages.pages.size).toBe(0)
+  })
+
+  test('24文字の名前は作れる', async () => {
+    const { handler } = setup()
+    expect((await createdPage(handler, { name: 'あ'.repeat(24), town: 'd', rare: true })).response.statusCode).toBe(201)
+  })
+
+  test.each([
+    ['target と page の両方', { target: 'world', page: 'abcdefgh', impulse: 'ikki', voteId: 'v1' }],
+    ['形式が違うページ ID', { page: 'ABC', impulse: 'ikki', voteId: 'v1' }],
+  ])('投票の範囲が不正なら 400（%s）', async (_, body) => {
+    const { handler } = setup()
+    expect((await handler(event('POST /v1/votes', { token, body }))).statusCode).toBe(400)
+  })
+
+  test('ページにない衝動・地域は 400', async () => {
+    const { handler } = setup()
+    const page = (await createdPage(handler)).body.page as { id: string }
+    expect((await handler(event('POST /v1/votes', { token, body: { page: page.id, impulse: 'festival', voteId: 'v1' } }))).statusCode).toBe(400)
+    expect((await handler(event('POST /v1/votes', { token, body: { page: page.id, impulse: 'ikki', voteId: 'v1', region: 'kanto' } }))).statusCode).toBe(400)
   })
 })
 

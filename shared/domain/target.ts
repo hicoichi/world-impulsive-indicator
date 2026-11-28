@@ -5,6 +5,7 @@
 // Step 1 では対象をここに固定で持つ。ToBe で任意の対象に広げるときは、定義を DB に移す。
 
 import { IMPULSE_KEYS } from './impulse'
+import { isPageScope, TOWN_IMPULSE_KEYS, type PageScope } from './page'
 
 export const TARGET_KEYS = ['world', 'kannami'] as const
 
@@ -48,4 +49,27 @@ export function isImpulseOf(target: TargetKey, value: unknown): value is string 
 /** 対象の各衝動に同じ初期値を持つ記録を作る（衝動の順序を保つ） */
 export function createTargetImpulseRecord<T>(target: TargetKey, initial: (impulse: string) => T): Record<string, T> {
   return Object.fromEntries(TARGETS[target].impulses.map(impulse => [impulse, initial(impulse)]))
+}
+
+/**
+ * 集計・上限の範囲。固定の評価対象（world・kannami）か、ユーザーが作った街ページ（`P#<ページ ID>`）。
+ * 保存のキーにもこの文字列を使う（docs/world-api-design.md §9）
+ */
+export type VoteScope = TargetKey | PageScope
+
+/** 街ページは位置情報を使わない（函南町版と同じ） */
+const PAGE_DEFINITION: TargetDefinition = { impulses: TOWN_IMPULSE_KEYS, usesRegion: false }
+
+export function scopeDefinition(scope: VoteScope): TargetDefinition {
+  return isPageScope(scope) ? PAGE_DEFINITION : TARGETS[scope]
+}
+
+/** 範囲の各衝動に同じ初期値を持つ記録を作る（衝動の順序を保つ） */
+export function createScopeImpulseRecord<T>(scope: VoteScope, initial: (impulse: string) => T): Record<string, T> {
+  return Object.fromEntries(scopeDefinition(scope).impulses.map(impulse => [impulse, initial(impulse)]))
+}
+
+/** その範囲に存在する衝動のキーか */
+export function isImpulseOfScope(scope: VoteScope, value: unknown): value is string {
+  return typeof value === 'string' && scopeDefinition(scope).impulses.includes(value)
 }

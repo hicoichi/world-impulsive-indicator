@@ -186,3 +186,45 @@ API Gateway・DynamoDB を姉妹アプリと共有する案と比較し、分離
 - **位置情報を使わない target に `region` を送ったら 400**（`null`・省略はよい）。画面の不具合で位置が送られても保存しない。
 - CloudFront の `StateCachePolicy` のキャッシュキーにクエリ文字列 `target` を含める（今は `none()`）。他のクエリはキャッシュキーに含めない。
 - 流量上限は今のルートごとの値を両モードで共有する。ルート・上限を増やさないので、最悪の月額は変わらない。
+
+## 9. 拡張：ユーザーが作る街ページ（2026-11-28 承認・実装）
+
+MVP USM（`docs/world-impulsive-indicator-mvp-usm.md`）の「登録なしで街の感情表明ページを作り、URL で共有する」ため、§8 の評価対象の仕組みを、ユーザーが作るページに広げる。
+
+### 9.1 決定事項（2026-11-28）
+
+- ページの作成・取得のルートを足し、集計・投票のルートに `page`（ページ ID）を足す（`target` と同時には使えない）。
+- 衝動は全ページ共通で `settle`（骨を埋めたい）→ `ikki`（一揆したい）→ `pack`（荷物をまとめたい）（`shared/domain/page.ts`）。**位置情報は使わない**。
+- 上限（100票／12時間／衝動）・寄与度（√n − √(n−1)）・ウィンドウは今と同じ。ページ × 衝動ごとに独立して数える。
+- ページ名：前後の空白を除いて 1〜24 文字。制御文字・書式文字は不可。**同名のページも作れる**（名前を一意のキーにしない）。
+- 大量作成の対策：1セッションあたり12時間に5ページまで。`POST /v1/pages` の流量上限は毎秒1件・瞬間3件。
+- 作成後は名前・街タイプ・レア演出を変えられない。編集・管理の API は作らない（作成者の認証もない）。
+- 運営の停止：`status` を `suspended` にする（`infra/scripts/suspend-page.ts`）。停止中のページは「見つからない」と同じに扱い、投票・集計の取得もできない。
+- 函南町版（`target=kannami`）の API とデータは残す（画面のタブは撤去。票は12時間で自然に消える）。
+
+### 9.2 エンドポイント
+
+| ルート | 認証 | 内容 |
+|---|---|---|
+| `POST /v1/pages` | トークン | 本文 `{ name, town: "a"〜"d", rare: boolean }` → 201 `{ page: { id, name, town, rare }, token }`。名前の誤りは 400 `invalid_name:<empty|too_long|invalid_character>`、作りすぎは 429 `page_limit` |
+| `GET /v1/pages/{id}` | なし | 200 `{ page }`。ない・停止中・形式の違う ID は 404 `page_not_found`。CloudFront で60秒キャッシュ |
+| `GET /v1/state?page=<id>` | なし | 応答は `{ page, impulses }`（各衝動は `regions` を持たない）。ないページは 404 |
+| `POST /v1/sessions?page=<id>`・`GET /v1/sessions/me?page=<id>` | §3 と同じ | `remaining` はそのページの衝動ごと |
+| `POST /v1/votes` | トークン | 本文に `page` を足す（`target` と同時は 400）。`region` を送ったら 400。ないページは 404 |
+
+- ページ ID は8文字（読み間違えやすい 0・1・i・l・o を除く英小文字と数字）。作成時に条件付き書き込みで重複させない。
+- CloudFront：`StateCachePolicy` のキャッシュキーに `page` を足す。`/v1/pages/*` は `PageCachePolicy`（60秒）。`POST /v1/pages` はこのパスに当たらず、キャッシュしない。
+
+### 9.3 データモデル
+
+| 種類 | pk | sk | 属性 |
+|---|---|---|---|
+| ページ | `PAGE#<ID>` | `META` | `name`、`town`、`rare`、`createdAt`、`status`（TTL なし） |
+| セッションの作成記録 | `SESSION#<ID>` | `PAGES` | `createdAt`（作成時刻の配列。**ページ ID は持たない**）、`version`、`expiresAt` |
+| 集計の枠 | `COUNT#P#<ID>#<衝動>` | `B#<枠の開始時刻>` | §5 と同じ（`r_<地域>` は持たない） |
+| セッションの投票記録 | `SESSION#<ID>` | `IMPULSE#P#<ID>#<衝動>` | §5 と同じ |
+
+- 集計・上限の範囲は `VoteScope`（`shared/domain/target.ts`）：固定の対象（`world`・`kannami`）か、ページ（`P#<ID>`）。保存のキーにもこの文字列を使う。world・kannami のキーは変わらない。
+- ページの作成とセッションの作成記録の更新は、1つのトランザクションで行う。
+- Lambda に `dynamodb:GetItem` を足す（ページの読み取り）。
+- 投票・集計の取得のたびにページを1回読む（停止中のページを弾くため）。

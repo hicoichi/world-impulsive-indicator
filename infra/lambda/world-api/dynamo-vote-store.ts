@@ -15,7 +15,7 @@
 import { TransactionCanceledException } from '@aws-sdk/client-dynamodb'
 import { QueryCommand, TransactWriteCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb'
 import { createRegionRecord, type RegionBucket } from '../../../shared/domain/region'
-import { createTargetImpulseRecord, DEFAULT_TARGET, type TargetKey } from '../../../shared/domain/target'
+import { createScopeImpulseRecord, DEFAULT_TARGET, type VoteScope } from '../../../shared/domain/target'
 import type { CastVote } from '../../../shared/domain/vote'
 import { packVotes, unpackVotes } from './packed-votes'
 import type { BucketTotals, CommitVoteInput, CommitVoteResult, SessionVotes, VoteStore } from './vote-store'
@@ -24,11 +24,11 @@ import type { BucketTotals, CommitVoteInput, CommitVoteResult, SessionVotes, Vot
 const BUCKET_KEY_DIGITS = 15
 
 /** オリジナル版は対象を付けない（既存のキーのまま）。それ以外は `<対象>#<衝動>` */
-function scoped(target: TargetKey, impulse: string): string {
+function scoped(target: VoteScope, impulse: string): string {
   return target === DEFAULT_TARGET ? impulse : `${target}#${impulse}`
 }
 
-export function countKey(target: TargetKey, impulse: string): string {
+export function countKey(target: VoteScope, impulse: string): string {
   return `COUNT#${scoped(target, impulse)}`
 }
 
@@ -40,7 +40,7 @@ export function sessionKey(sid: string): string {
   return `SESSION#${sid}`
 }
 
-export function impulseKey(target: TargetKey, impulse: string): string {
+export function impulseKey(target: VoteScope, impulse: string): string {
   return `IMPULSE#${scoped(target, impulse)}`
 }
 
@@ -74,7 +74,7 @@ function numberOf(value: unknown): number {
 export function createDynamoVoteStore(client: DynamoDBDocumentClient, tableName: string): VoteStore {
   return {
     async getSessionVotes(sid, target) {
-      const result = createTargetImpulseRecord<SessionVotes>(target, () => ({ votes: [], version: 0 }))
+      const result = createScopeImpulseRecord<SessionVotes>(target, () => ({ votes: [], version: 0 }))
       // sk から、この対象の衝動を引く（別の対象の記録は読み飛ばす）
       const impulseBySortKey = new Map(Object.keys(result).map(impulse => [impulseKey(target, impulse), impulse]))
       const response = await client.send(new QueryCommand({

@@ -69,7 +69,7 @@ describe('Lambda', () => {
     })
   })
 
-  test('DynamoDB には Query・PutItem・UpdateItem だけを許可する', () => {
+  test('DynamoDB には Query・GetItem・PutItem・UpdateItem だけを許可する', () => {
     const policies = Object.values(synth('dev').findResources('AWS::IAM::Policy')) as {
       Properties: { PolicyDocument: { Statement: { Action: string | string[] }[] } }
     }[]
@@ -78,7 +78,7 @@ describe('Lambda', () => {
       .flatMap(statement => [statement.Action].flat())
       .filter(action => action.startsWith('dynamodb:'))
       .sort()
-    expect(dynamoActions).toEqual(['dynamodb:PutItem', 'dynamodb:Query', 'dynamodb:UpdateItem'])
+    expect(dynamoActions).toEqual(['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:Query', 'dynamodb:UpdateItem'])
   })
 
   test('ログの保持期間は dev 1週間、prod 1か月', () => {
@@ -88,10 +88,10 @@ describe('Lambda', () => {
 })
 
 describe('HTTP API', () => {
-  test('/v1 の4つのルートがある', () => {
+  test('/v1 の6つのルートがある', () => {
     const routes = synth('dev').findResources('AWS::ApiGatewayV2::Route')
     const keys = Object.values(routes).map(route => (route as { Properties: { RouteKey: string } }).Properties.RouteKey).sort()
-    expect(keys).toEqual(['GET /v1/sessions/me', 'GET /v1/state', 'POST /v1/sessions', 'POST /v1/votes'])
+    expect(keys).toEqual(['GET /v1/pages/{id}', 'GET /v1/sessions/me', 'GET /v1/state', 'POST /v1/pages', 'POST /v1/sessions', 'POST /v1/votes'])
   })
 
   test('ルートごとに流量上限を設定する', () => {
@@ -129,7 +129,7 @@ describe('HTTP API', () => {
 })
 
 describe('CloudFront', () => {
-  test('/v1/state だけを5秒キャッシュし、Origin ごとに分ける', () => {
+  test('/v1/state を5秒、/v1/pages/* を60秒キャッシュし、Origin ごとに分ける', () => {
     const template = synth('dev')
     template.hasResourceProperties('AWS::CloudFront::CachePolicy', {
       CachePolicyConfig: Match.objectLike({
@@ -138,14 +138,27 @@ describe('CloudFront', () => {
         ParametersInCacheKeyAndForwardedToOrigin: Match.objectLike({
           HeadersConfig: { HeaderBehavior: 'whitelist', Headers: ['Origin'] },
           CookiesConfig: { CookieBehavior: 'none' },
-          QueryStringsConfig: { QueryStringBehavior: 'whitelist', QueryStrings: ['target'] },
+          QueryStringsConfig: { QueryStringBehavior: 'whitelist', QueryStrings: ['target', 'page'] },
+        }),
+      }),
+    })
+    template.hasResourceProperties('AWS::CloudFront::CachePolicy', {
+      CachePolicyConfig: Match.objectLike({
+        DefaultTTL: 60,
+        MaxTTL: 60,
+        ParametersInCacheKeyAndForwardedToOrigin: Match.objectLike({
+          HeadersConfig: { HeaderBehavior: 'whitelist', Headers: ['Origin'] },
+          QueryStringsConfig: { QueryStringBehavior: 'none' },
         }),
       }),
     })
     template.hasResourceProperties('AWS::CloudFront::Distribution', {
       DistributionConfig: Match.objectLike({
         PriceClass: 'PriceClass_200',
-        CacheBehaviors: [Match.objectLike({ PathPattern: '/v1/state', AllowedMethods: ['GET', 'HEAD', 'OPTIONS'] })],
+        CacheBehaviors: [
+          Match.objectLike({ PathPattern: '/v1/state', AllowedMethods: ['GET', 'HEAD', 'OPTIONS'] }),
+          Match.objectLike({ PathPattern: '/v1/pages/*', AllowedMethods: ['GET', 'HEAD', 'OPTIONS'] }),
+        ],
       }),
     })
   })
